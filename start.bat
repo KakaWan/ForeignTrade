@@ -6,9 +6,15 @@ echo   ForeignTrade - Start
 echo ============================================
 echo.
 
-echo [1/4] Stopping existing ForeignTrade ports (8000 / 5173)...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8000 " ^| findstr "LISTENING"') do taskkill /f /pid %%a >nul 2>&1
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":5173 " ^| findstr "LISTENING"') do taskkill /f /pid %%a >nul 2>&1
+echo [1/4] Stopping existing ForeignTrade services (8000 / 5173)...
+taskkill /f /t /fi "WINDOWTITLE eq ForeignTrade-Backend*" >nul 2>&1
+taskkill /f /t /fi "WINDOWTITLE eq ForeignTrade-Frontend*" >nul 2>&1
+powershell -NoProfile -Command ^
+  "$root = [regex]::Escape((Resolve-Path '%~dp0').Path.TrimEnd('\')); " ^
+  "$pids = New-Object System.Collections.Generic.HashSet[int]; " ^
+  "Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [void]$pids.Add($_.OwningProcess) }; " ^
+  "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -match $root) -and ($_.Name -in @('python.exe','node.exe','uvicorn.exe')) } | ForEach-Object { [void]$pids.Add([int]$_.ProcessId) }; " ^
+  "foreach ($id in $pids) { if ($id -gt 0) { taskkill /f /t /pid $id | Out-Null } }"
 ping -n 2 127.0.0.1 >nul
 
 echo [2/4] Starting backend (port 8000)...
