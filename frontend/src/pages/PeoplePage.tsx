@@ -13,8 +13,10 @@ import {
   DeleteOutlined, CopyOutlined, PlusOutlined,
   ThunderboltOutlined,
   CheckOutlined, QuestionOutlined, MoreOutlined,
-  UserAddOutlined, EditOutlined, SyncOutlined,
+  UserAddOutlined, EditOutlined, SyncOutlined, CalendarOutlined, SendOutlined,
 } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import QuickFollowUpModal from '../components/QuickFollowUpModal';
 import type { ColumnsType } from 'antd/es/table';
 import { employeeApi } from '../api/employees';
 import { emailApi } from '../api/emails';
@@ -114,10 +116,29 @@ function formatEmailCopy(template: string, data: { company_name?: string; full_n
 
 export default function PeoplePage() {
   const { t, lang } = useI18n();
+  const navigate = useNavigate();
   const {
     selectedCountry, setSelectedCountry,
-    peoplePage, setPeoplePage, invalidate, settings, loadSettings,
+    peoplePage, setPeoplePage, setCompaniesPage, setLetterGen, invalidate, settings, loadSettings,
   } = useAppStore();
+  const [sortBy, setSortBy] = useState<string>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [verifyingEmailId, setVerifyingEmailId] = useState<number | null>(null);
+  const [newWorkEmail, setNewWorkEmail] = useState('');
+  const [addingWorkEmail, setAddingWorkEmail] = useState(false);
+  const [followUpTarget, setFollowUpTarget] = useState<{
+    companyId?: number; companyName?: string; employeeId?: number; employeeName?: string;
+  } | null>(null);
+
+  const openWriteEmail = (emp: Employee) => {
+    setLetterGen({
+      activeTab: 'generate',
+      selectedCompanyId: emp.company_id || undefined,
+      selectedEmployeeId: emp.id,
+      activeLetterId: undefined,
+    });
+    navigate('/letter-generator');
+  };
 
   const emailCopyFormat = (settings as any)?.email_copy_format || '"{company_name} {full_name}-{position}" <{email}>';
   const deduceTemplateGroup = (settings as any)?.email_deduce_template_group || 'standard';
@@ -150,7 +171,7 @@ export default function PeoplePage() {
 
   // ── Cached employees data ──
   const productFilterKey = productFilter.join(',');
-  const cacheKey = `employees:${countryFilter || selectedCountry || ''}:${positionFilter || ''}:${productFilterKey}:${debouncedSearch}:${showFavoritesOnly}:${contactStatusFilter}:${currentPage}:${pageSize}`;
+  const cacheKey = `employees:${countryFilter || selectedCountry || ''}:${positionFilter || ''}:${productFilterKey}:${debouncedSearch}:${showFavoritesOnly}:${contactStatusFilter}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
   const { data: employeesResult, loading, refresh: refreshEmployees } = useCachedData<PaginatedResult<Employee>>(
     cacheKey,
     'employees',
@@ -162,10 +183,10 @@ export default function PeoplePage() {
       search: debouncedSearch || undefined,
       is_favorite: showFavoritesOnly || undefined,
       contact_status: contactStatusFilter || undefined,
-      sort_by: 'created_at', sort_order: 'desc',
+      sort_by: sortBy, sort_order: sortOrder,
     }),
     120_000,
-    [countryFilter, selectedCountry, positionFilter, productFilterKey, debouncedSearch, showFavoritesOnly, contactStatusFilter, currentPage, pageSize],
+    [countryFilter, selectedCountry, positionFilter, productFilterKey, debouncedSearch, showFavoritesOnly, contactStatusFilter, currentPage, pageSize, sortBy, sortOrder],
   );
   const employees = employeesResult ?? { items: [] as Employee[], total: 0, page: 1, page_size: pageSize };
 
@@ -451,7 +472,16 @@ export default function PeoplePage() {
         }
         return name ? (
           <Space size={4}>
-            <Text style={{ fontSize: 13 }}>{name}</Text>
+            <a
+              style={{ fontSize: 13 }}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setCompaniesPage({ searchText: name, currentPage: 1 });
+                navigate('/companies');
+              }}
+            >
+              {name}
+            </a>
             <CopyOutlined style={{ color: '#94a3b8', fontSize: 11, cursor: 'pointer' }} onClick={(ev) => { ev.stopPropagation(); handleCopy(name); }} />
           </Space>
         ) : <Text type="secondary">-</Text>;
@@ -598,19 +628,37 @@ export default function PeoplePage() {
                 }} loading={deduceLoadingId === record.id} />
             </Tooltip>
           )}
-          <Tooltip title={t('生成开发信')}>
-            <Button size="small" type="text" icon={<MailOutlined />}
-              onClick={() => handleGenerateLetter(record)} loading={aiLoading} />
+          <Tooltip title={t('写开发信')}>
+            <Button size="small" type="text" icon={<MailOutlined style={{ color: '#4f46e5' }} />}
+              onClick={() => openWriteEmail(record)} />
           </Tooltip>
           <Dropdown menu={{
             items: [
+              { key: 'write', icon: <SendOutlined style={{ color: '#4f46e5' }} />, label: t('写开发信 / 发邮件'), onClick: () => openWriteEmail(record) },
+              { key: 'followup', icon: <CalendarOutlined style={{ color: '#0ea5e9' }} />, label: t('添加跟进提醒'),
+                onClick: () => setFollowUpTarget({
+                  companyId: record.company_id,
+                  companyName: record.company_name,
+                  employeeId: record.id,
+                  employeeName: record.full_name,
+                })
+              },
               { key: 'edit', icon: <MoreOutlined />, label: t('编辑'), onClick: () => openEditModal(record) },
               { key: 'fav', icon: record.is_favorite ? <StarFilled style={{ color: '#f59e0b' }} /> : <StarOutlined />,
                 label: record.is_favorite ? t('取消收藏') : t('添加收藏'),
                 onClick: () => { employeeApi.toggleFavorite(record.id).then(() => { refreshEmployees(); invalidate(['dashboard']); }).catch(() => {}); }
               },
               { key: 'copy', icon: <CopyOutlined />, label: t('复制邮箱'),
-                onClick: () => { const e = record.emails?.[0]; if (e) handleCopy(e.email); }
+                onClick: () => {
+                  const sorted = [...(record.emails || [])].sort((a, b) => {
+                    if (a.is_primary !== b.is_primary) return a.is_primary ? -1 : 1;
+                    const rank = (s: string) => (s === 'valid' ? 0 : s === 'likely_valid' ? 1 : 2);
+                    return rank(a.verification_status) - rank(b.verification_status);
+                  });
+                  const best = sorted[0]?.email || record.personal_email;
+                  if (best) handleCopy(best);
+                  else message.warning(t('该联系人暂无邮箱'));
+                }
               },
               { type: 'divider' },
               { key: 'del', icon: <DeleteOutlined />, label: t('删除'), danger: true,
@@ -723,6 +771,22 @@ export default function PeoplePage() {
           scroll={{ x: totalWidth + SELECTION_COL_WIDTH, y: 'calc(100vh - 260px)' }}
           components={{ header: { cell: ResizableTitle } }}
           rowSelection={{ selectedRowKeys, columnWidth: SELECTION_COL_WIDTH, onChange: (keys) => setSelectedRowKeys(keys as number[]) }}
+          onChange={(_pagination, _filters, sorter) => {
+            const s = Array.isArray(sorter) ? sorter[0] : sorter;
+            if (s && s.order && s.field) {
+              const fieldMap: Record<string, string> = {
+                full_name: 'full_name',
+                position: 'position',
+                company_name: 'company_id',
+                created_at: 'created_at',
+              };
+              setSortBy(fieldMap[String(s.field)] || 'created_at');
+              setSortOrder(s.order === 'ascend' ? 'asc' : 'desc');
+            } else {
+              setSortBy('created_at');
+              setSortOrder('desc');
+            }
+          }}
           pagination={{
             current: currentPage, pageSize: employees.page_size, total: employees.total,
             showSizeChanger: true, pageSizeOptions: ['10', '20', '50', '100'],
@@ -876,6 +940,25 @@ export default function PeoplePage() {
       {/* Detail drawer */}
       <Drawer
         title={detailEmployee?.full_name}
+        extra={detailEmployee && (
+          <Space size={8}>
+            <Button size="small" type="primary" icon={<SendOutlined />} onClick={() => openWriteEmail(detailEmployee)}>
+              {t('写开发信')}
+            </Button>
+            <Button
+              size="small"
+              icon={<CalendarOutlined />}
+              onClick={() => setFollowUpTarget({
+                companyId: detailEmployee.company_id,
+                companyName: detailEmployee.company_name,
+                employeeId: detailEmployee.id,
+                employeeName: detailEmployee.full_name,
+              })}
+            >
+              {t('添加跟进')}
+            </Button>
+          </Space>
+        )}
         open={detailDrawerOpen}
         onClose={() => { setDetailDrawerOpen(false); setDevLetterContent(''); }}
         width={520}
@@ -992,18 +1075,108 @@ export default function PeoplePage() {
                       } catch { message.error(t('状态更新失败')); }
                     };
 
+                    const handleVerifySingle = async (emailId: number) => {
+                      setVerifyingEmailId(emailId);
+                      try {
+                        const results = await emailApi.verify([emailId]);
+                        const res = results?.[0];
+                        if (res) {
+                          message.success(`${res.email}: ${res.verification_status}${res.details ? ` (${res.details})` : ''}`);
+                        }
+                        const updated = await employeeApi.get(detailEmployee.id);
+                        setDetailEmployee(updated);
+                        refreshEmployees();
+                        invalidate(['dashboard']);
+                      } catch (err: any) {
+                        message.error(err?._userMessage || err?.response?.data?.detail || t('邮箱验证失败'));
+                      } finally {
+                        setVerifyingEmailId(null);
+                      }
+                    };
+
+                    const handleSetPrimary = async (emailId: number) => {
+                      try {
+                        await emailApi.update(emailId, { is_primary: true });
+                        const updated = await employeeApi.get(detailEmployee.id);
+                        setDetailEmployee(updated);
+                        refreshEmployees();
+                        message.success(t('已设为主邮箱'));
+                      } catch { message.error(t('设置失败')); }
+                    };
+
+                    const handleDeleteEmail = async (emailId: number) => {
+                      try {
+                        await emailApi.delete(emailId);
+                        const updated = await employeeApi.get(detailEmployee.id);
+                        setDetailEmployee(updated);
+                        refreshEmployees();
+                        invalidate(['dashboard']);
+                        message.success(t('邮箱已删除'));
+                      } catch { message.error(t('删除失败')); }
+                    };
+
+                    const handleAddWorkEmail = async () => {
+                      const addr = newWorkEmail.trim();
+                      if (!addr || !addr.includes('@')) {
+                        message.warning(t('请输入有效邮箱地址'));
+                        return;
+                      }
+                      setAddingWorkEmail(true);
+                      try {
+                        await emailApi.add(detailEmployee.id, addr, all.length === 0);
+                        setNewWorkEmail('');
+                        const updated = await employeeApi.get(detailEmployee.id);
+                        setDetailEmployee(updated);
+                        refreshEmployees();
+                        invalidate(['dashboard']);
+                        message.success(t('工作邮箱已添加'));
+                      } catch (err: any) {
+                        message.error(err?._userMessage || err?.response?.data?.detail || t('添加失败'));
+                      } finally {
+                        setAddingWorkEmail(false);
+                      }
+                    };
+
                     return (<>
+                      <Space.Compact style={{ width: '100%', marginBottom: 4 }}>
+                        <Input
+                          size="small"
+                          placeholder={t('手动新增工作邮箱，如 name@company.com')}
+                          value={newWorkEmail}
+                          onChange={(ev) => setNewWorkEmail(ev.target.value)}
+                          onPressEnter={handleAddWorkEmail}
+                        />
+                        <Button size="small" type="primary" icon={<PlusOutlined />} loading={addingWorkEmail} onClick={handleAddWorkEmail}>
+                          {t('添加')}
+                        </Button>
+                      </Space.Compact>
+
                       {primary.map((e: EmailBrief) => (
                         <Card key={e.id} size="small" style={{ borderRadius: 8, border: '1px solid #e2e8f0' }}>
                           <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                            <Space>
+                            <Space wrap>
                               <EmailVerifyIcon status={e.verification_status} onStatusChange={(s) => handleStatusChange(e.id, s)} />
                               <Text copyable style={{ fontSize: 13, fontFamily: 'monospace' }}>{e.email}</Text>
                               {e.is_primary && <Tag color="blue" style={{ fontSize: 11 }}>{t('主要')}</Tag>}
-                              <Tag style={{ fontSize: 11 }}>{e.pattern_type}</Tag>
+                              {e.pattern_type && <Tag style={{ fontSize: 11 }}>{e.pattern_type}</Tag>}
                               <Tag style={{ fontSize: 11 }}>{e.source}</Tag>
                             </Space>
-                            <Space size={8}>
+                            <Space size={6} wrap>
+                              <Tooltip title={t('在线验证该邮箱 (DNS + SMTP)')}>
+                                <Button
+                                  size="small"
+                                  icon={<SyncOutlined spin={verifyingEmailId === e.id} />}
+                                  loading={verifyingEmailId === e.id}
+                                  onClick={() => handleVerifySingle(e.id)}
+                                >
+                                  {t('验证')}
+                                </Button>
+                              </Tooltip>
+                              {!e.is_primary && (
+                                <Button size="small" onClick={() => handleSetPrimary(e.id)}>
+                                  {t('设为主邮箱')}
+                                </Button>
+                              )}
                               <Tooltip title={t('复制收件人格式')}>
                                 <Button size="small" icon={<CopyOutlined />}
                                   onClick={() => handleCopy(formatEmailCopy(emailCopyFormat, {
@@ -1014,6 +1187,9 @@ export default function PeoplePage() {
                                   }))}
                                 />
                               </Tooltip>
+                              <Popconfirm title={t('确定删除该邮箱？')} onConfirm={() => handleDeleteEmail(e.id)}>
+                                <Button size="small" danger icon={<DeleteOutlined />} />
+                              </Popconfirm>
                             </Space>
                           </Space>
                         </Card>
@@ -1069,6 +1245,15 @@ export default function PeoplePage() {
           ]} />
         )}
       </Drawer>
+
+      <QuickFollowUpModal
+        open={!!followUpTarget}
+        onClose={() => setFollowUpTarget(null)}
+        companyId={followUpTarget?.companyId}
+        companyName={followUpTarget?.companyName}
+        employeeId={followUpTarget?.employeeId}
+        employeeName={followUpTarget?.employeeName}
+      />
     </div>
   );
 }

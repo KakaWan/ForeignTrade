@@ -232,7 +232,13 @@ export interface DevLetter {
   email_id?: number;
   employee_name?: string;
   company_name?: string;
+  subject?: string;
+  recipient_email?: string;
+  cc?: string;
+  bcc?: string;
   content: string;
+  body_html?: string;
+  message_id?: string;
   step?: number;
   language: string;
   template_name?: string;
@@ -244,6 +250,68 @@ export interface DevLetter {
   notes?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface EmailSendPayload {
+  letter_id?: number;
+  employee_id?: number;
+  company_id?: number;
+  email_id?: number;
+  sender_profile_id?: number;
+  to_email: string;
+  cc?: string;
+  bcc?: string;
+  reply_to?: string;
+  from_name?: string;
+  subject: string;
+  content: string;
+  body_html?: string;
+  step?: number;
+  language?: string;
+  template_name?: string;
+  append_opt_out?: boolean;
+  is_test?: boolean;
+}
+
+export interface SendQuotaStatus {
+  smtp_configured: boolean;
+  smtp_user: string;
+  sent_today: number;
+  daily_limit: number;
+  sent_last_hour: number;
+  hourly_limit: number;
+  min_interval_seconds: number;
+  wait_seconds: number;
+  recipient_cooldown_hours: number;
+  can_send_now: boolean;
+  block_reason?: string;
+}
+
+export interface SpamCheckIssue {
+  level: 'error' | 'warning' | 'info';
+  code: string;
+  message: string;
+  suggestion: string;
+}
+
+export interface SpamCheckResult {
+  score: number;
+  risk_level: 'low' | 'medium' | 'high';
+  can_send: boolean;
+  issues: SpamCheckIssue[];
+  quota: SendQuotaStatus;
+  recipient_cooldown_seconds: number;
+}
+
+export interface SmtpDnsCheckResult {
+  domain: string;
+  mx_ok: boolean;
+  mx_records: string[];
+  spf_ok: boolean;
+  spf_record: string;
+  dmarc_ok: boolean;
+  dmarc_record: string;
+  recommendations: string[];
 }
 
 export interface DevLetterGenerate {
@@ -344,6 +412,7 @@ export interface SenderProfile {
   phone?: string;
   email?: string;
   address?: string;
+  signature?: string;
   is_default: boolean;
   created_at: string;
   updated_at: string;
@@ -456,6 +525,15 @@ export interface AppSettings {
   smtp_user: string;
   smtp_password: string;
   smtp_use_tls: boolean;
+  smtp_configured: boolean;
+  smtp_from_name: string;
+  smtp_reply_to: string;
+  smtp_daily_limit: number;
+  smtp_hourly_limit: number;
+  smtp_min_interval_seconds: number;
+  smtp_recipient_cooldown_hours: number;
+  smtp_append_opt_out: boolean;
+  smtp_opt_out_text: string;
   email_copy_format: string;
   backup_enabled: boolean;
   backup_interval: number;

@@ -227,7 +227,7 @@ async def list_employees(
     is_favorite: Optional[bool] = None,
     status: Optional[str] = None,
     contact_status: Optional[str] = None,
-    sort_by: str = Query("created_at", pattern="^(full_name|position|created_at|updated_at)$"),
+    sort_by: str = Query("created_at", pattern="^(full_name|position|company_id|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -262,17 +262,26 @@ async def list_employees(
         conditions.append(Employee.status == status)
     if contact_status:
         conditions.append(Employee.contact_status == contact_status)
-    if search:
-        # Use subquery for email search instead of .any() to avoid implicit relationship load
-        email_subq = select(Email.employee_id).where(Email.email.ilike(f"%{search}%")).correlate(Employee)
-        search_cond = (
-            (Employee.full_name.ilike(f"%{search}%")) |
-            (Employee.position.ilike(f"%{search}%")) |
-            (Company.name.ilike(f"%{search}%")) |
-            (Employee.former_company_name.ilike(f"%{search}%")) |
-            (Employee.id.in_(email_subq))
-        )
-        conditions.append(search_cond)
+    if search and search.strip():
+        tokens = [t for t in search.strip().split() if t][:5]
+        for token in tokens:
+            like = f"%{token}%"
+            email_subq = select(Email.employee_id).where(Email.email.ilike(like)).correlate(Employee)
+            conditions.append(
+                (Employee.full_name.ilike(like)) |
+                (Employee.position.ilike(like)) |
+                (Employee.department.ilike(like)) |
+                (Employee.personal_email.ilike(like)) |
+                (Employee.phone.ilike(like)) |
+                (Employee.whatsapp.ilike(like)) |
+                (Employee.notes.ilike(like)) |
+                (Company.name.ilike(like)) |
+                (Employee.former_company_name.ilike(like)) |
+                (Employee.id.in_(email_subq))
+            )
+        join_company = True
+
+    if sort_by == "company_id":
         join_company = True
 
     # Count — lightweight, no eager loads
@@ -290,7 +299,7 @@ async def list_employees(
     if conditions:
         query = query.where(*conditions)
 
-    sort_col = getattr(Employee, sort_by)
+    sort_col = Company.name if sort_by == "company_id" else getattr(Employee, sort_by)
     query = query.order_by(sort_col.desc() if sort_order == "desc" else sort_col.asc())
 
     offset = (page - 1) * page_size
@@ -533,8 +542,13 @@ async def update_employee(
 
 @router.delete("/{employee_id}", status_code=204)
 async def delete_employee(employee_id: int, db: AsyncSession = Depends(get_db)):
-    """Delete an employee."""
-    employee = await db.get(Employee, employee_id)
+    """Delete an employee (eager-loads emails to satisfy lazy='raise' cascade)."""
+    result = await db.execute(
+        select(Employee)
+        .options(selectinload(Employee.emails))
+        .where(Employee.id == employee_id)
+    )
+    employee = result.scalar_one_or_none()
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     await db.delete(employee)

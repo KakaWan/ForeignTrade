@@ -26,3 +26,21 @@
 .cal-day:hover .cal-circle {
   background: #f4f4f5;
 }
+
+/* 专业邮件编辑器 contentEditable 占位提示 */
+[contenteditable][data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+  display: block;
+}
+
+[contenteditable] p {
+  margin: 0 0 12px 0;
+}
+
+/* 全站长下拉菜单统一限制最大高度并启用内部滚动，避免撑破视口 */
+.ant-dropdown-menu {
+  max-height: 320px;
+  overflow-y: auto;
+}

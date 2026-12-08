@@ -256,7 +256,6 @@ async def seed_default_patterns(db: AsyncSession) -> None:
                     sort_order=p["sort_order"],
                 ))
             else:
-                # Update sort_order to match current defaults
+                # Update sort_order to match current defaults (preserve user's is_enabled preference)
                 existing_pattern.sort_order = p["sort_order"]
-                existing_pattern.is_enabled = True
     await db.flush()

@@ -26,18 +26,32 @@ class DevLetterCreate(BaseModel):
     employee_id: Optional[int] = None
     company_id: Optional[int] = None
     email_id: Optional[int] = None
+    subject: Optional[str] = None
+    recipient_email: Optional[str] = None
+    cc: Optional[str] = None
+    bcc: Optional[str] = None
     content: str
+    body_html: Optional[str] = None
     step: Optional[int] = None
     language: str = "en"
     template_name: Optional[str] = None
     ai_model: Optional[str] = None
     ai_prompt: Optional[str] = None
+    is_sent: bool = False
+    send_method: str = "manual"
+    notes: Optional[str] = None
 
 
 class DevLetterUpdate(BaseModel):
+    subject: Optional[str] = None
+    recipient_email: Optional[str] = None
+    cc: Optional[str] = None
+    bcc: Optional[str] = None
     content: Optional[str] = None
+    body_html: Optional[str] = None
     language: Optional[str] = None
     is_sent: Optional[bool] = None
+    send_method: Optional[str] = None
     progress: Optional[str] = None
     notes: Optional[str] = None
 
@@ -49,7 +63,13 @@ class DevLetterRead(BaseModel):
     email_id: Optional[int] = None
     employee_name: Optional[str] = None
     company_name: Optional[str] = None
+    subject: Optional[str] = None
+    recipient_email: Optional[str] = None
+    cc: Optional[str] = None
+    bcc: Optional[str] = None
     content: str
+    body_html: Optional[str] = None
+    message_id: Optional[str] = None
     step: Optional[int] = None
     language: str = "en"
     template_name: Optional[str] = None
@@ -63,3 +83,64 @@ class DevLetterRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class EmailSendRequest(BaseModel):
+    """Request to send a development letter via SMTP with compliance guardrails."""
+    letter_id: Optional[int] = None
+    employee_id: Optional[int] = None
+    company_id: Optional[int] = None
+    email_id: Optional[int] = None
+    sender_profile_id: Optional[int] = None
+    to_email: str = Field(..., min_length=3, max_length=255)
+    cc: Optional[str] = None
+    bcc: Optional[str] = None
+    reply_to: Optional[str] = None
+    from_name: Optional[str] = None
+    subject: str = Field(..., min_length=1, max_length=500)
+    content: str = Field(..., min_length=1)
+    body_html: Optional[str] = None
+    step: Optional[int] = None
+    language: str = "en"
+    template_name: Optional[str] = None
+    append_opt_out: Optional[bool] = None
+    is_test: bool = False  # True = send test email to self, bypasses recipient cooldown & doesn't advance CRM status
+
+
+class SpamCheckRequest(BaseModel):
+    """Request for pre-send deliverability & spam-risk check."""
+    subject: str = ""
+    content: str = ""
+    body_html: Optional[str] = None
+    to_email: Optional[str] = None
+    append_opt_out: Optional[bool] = None
+
+
+class SpamCheckIssue(BaseModel):
+    level: str  # error / warning / info
+    code: str
+    message: str
+    suggestion: str
+
+
+class SpamCheckResponse(BaseModel):
+    score: int  # 0 - 100
+    risk_level: str  # low / medium / high
+    can_send: bool
+    issues: list[SpamCheckIssue]
+    quota: dict
+    recipient_cooldown_seconds: int = 0
+
+
+class SendQuotaStatus(BaseModel):
+    smtp_configured: bool
+    smtp_user: str
+    sent_today: int
+    daily_limit: int
+    sent_last_hour: int
+    hourly_limit: int
+    min_interval_seconds: int
+    wait_seconds: int
+    recipient_cooldown_hours: int
+    can_send_now: bool
+    block_reason: Optional[str] = None

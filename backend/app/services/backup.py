@@ -111,13 +111,26 @@ def get_backup_list() -> list[dict]:
     return backups
 
 
+def _safe_backup_path(filename: str) -> Path:
+    """Validate backup filename and resolve it strictly inside backup_dir."""
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise ValueError("非法的备份文件名")
+    if not filename.endswith(".zip"):
+        raise ValueError("仅支持 .zip 备份文件")
+    backup_dir = _backup_dir().resolve()
+    target = (backup_dir / filename).resolve()
+    if not target.is_relative_to(backup_dir) or target == backup_dir:
+        raise ValueError("非法的备份文件路径")
+    return target
+
+
 async def restore_backup(filename: str) -> None:
     """Restore database and config.json from a backup .zip file.
 
     This replaces the current database and settings with the backup copy.
     """
     backup_dir = _backup_dir()
-    src = backup_dir / filename
+    src = _safe_backup_path(filename)
     if not src.exists():
         raise FileNotFoundError(f"Backup not found: {filename}")
 
@@ -139,6 +152,10 @@ async def restore_backup(filename: str) -> None:
             tmp_db = backup_dir / "_restore_tmp.db"
             with zf.open("foreigntrade.db") as src_f, open(str(tmp_db), "wb") as dst_f:
                 shutil.copyfileobj(src_f, dst_f)
+            # Remove stale SQLite WAL/SHM sidecar files before overwriting DB to prevent corruption
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(db_file) + suffix)
+                sidecar.unlink(missing_ok=True)
             shutil.copy2(str(tmp_db), str(db_file))
             tmp_db.unlink(missing_ok=True)
 
@@ -188,8 +205,7 @@ async def restore_backup(filename: str) -> None:
 
 def delete_backup(filename: str) -> None:
     """Delete a specific backup file."""
-    backup_dir = _backup_dir()
-    f = backup_dir / filename
+    f = _safe_backup_path(filename)
     if not f.exists():
         raise FileNotFoundError(f"Backup not found: {filename}")
     f.unlink()

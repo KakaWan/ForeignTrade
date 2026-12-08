@@ -11,13 +11,15 @@ import {
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import 'dayjs/locale/en';
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import DashboardPage from './pages/DashboardPage';
 import PeoplePage from './pages/PeoplePage';
 import CompaniesPage from './pages/CompaniesPage';
 import SettingsPage from './pages/SettingsPage';
 import FollowUpsPage from './pages/FollowUpsPage';
 import LetterGeneratorPage from './pages/LetterGeneratorPage';
+import ErrorBoundary from './components/ErrorBoundary';
+import { colors } from './theme/tokens';
 import { useI18n } from './i18n';
 
 const { Sider, Content, Header } = Layout;
@@ -165,18 +167,21 @@ export default function App() {
           </Header>
           <Content style={{
             overflow: 'auto',
-            background: '#f8fafc',
+            background: colors.canvas,
             padding: 0,
             minHeight: 'calc(100vh - 52px)',
           }}>
-            <Routes>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/people" element={<PeoplePage />} />
-              <Route path="/companies" element={<CompaniesPage />} />
-              <Route path="/letter-generator" element={<LetterGeneratorPage />} />
-              <Route path="/follow-ups" element={<FollowUpsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-            </Routes>
+            <ErrorBoundary>
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/people" element={<PeoplePage />} />
+                <Route path="/companies" element={<CompaniesPage />} />
+                <Route path="/letter-generator" element={<LetterGeneratorPage />} />
+                <Route path="/follow-ups" element={<FollowUpsPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </ErrorBoundary>
           </Content>
         </Layout>
       </Layout>

@@ -31,6 +31,9 @@ PERSISTED_FIELDS = {
     "email_deduce_template_group",
     "default_page_size",
     "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_use_tls",
+    "smtp_from_name", "smtp_reply_to",
+    "smtp_daily_limit", "smtp_hourly_limit", "smtp_min_interval_seconds",
+    "smtp_recipient_cooldown_hours", "smtp_append_opt_out", "smtp_opt_out_text",
     "email_copy_format",
     "backup_enabled", "backup_interval", "backup_unit", "backup_keep_count",
 }
@@ -124,12 +127,20 @@ class Settings(BaseSettings):
     ai_max_tokens: int = 8192
     ai_temperature: float = 0.7
 
-    # SMTP (for future auto-send feature)
+    # SMTP & Deliverability Guardrails
     smtp_host: Optional[str] = None
     smtp_port: int = 587
     smtp_user: Optional[str] = None
     smtp_password: Optional[str] = None
     smtp_use_tls: bool = True
+    smtp_from_name: Optional[str] = None
+    smtp_reply_to: Optional[str] = None
+    smtp_daily_limit: int = 30                # Conservative default to protect mailbox reputation
+    smtp_hourly_limit: int = 10               # Avoid burst spikes
+    smtp_min_interval_seconds: int = 90       # Minimum gap between consecutive SMTP sends
+    smtp_recipient_cooldown_hours: int = 24   # Prevent accidental duplicate emails to same recipient
+    smtp_append_opt_out: bool = True          # Append polite B2B opt-out line (CAN-SPAM / GDPR)
+    smtp_opt_out_text: str = 'If you prefer not to receive further emails from us, simply reply with "unsubscribe" and I will remove you immediately.'
 
     # CORS
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]

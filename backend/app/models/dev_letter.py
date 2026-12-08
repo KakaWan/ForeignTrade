@@ -22,14 +22,20 @@ class DevLetter(Base):
     email_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("emails.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    subject: Mapped[Optional[str]] = mapped_column(String(500), nullable=True, comment="邮件主题")
+    recipient_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True, comment="收件人邮箱")
+    cc: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="抄送邮箱，逗号分隔")
+    bcc: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="密送邮箱，逗号分隔")
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    body_html: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="排版后的 HTML 正文")
+    message_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, comment="SMTP Message-ID")
     step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, comment="步骤 1-6")
     language: Mapped[str] = mapped_column(String(10), default="en")  # en/de/fr/es/zh etc.
     template_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     ai_model: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     ai_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_sent: Mapped[bool] = mapped_column(default=False, index=True)
-    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
     send_method: Mapped[str] = mapped_column(String(20), default="manual")  # manual / smtp
     progress: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/sent/replied/interested/negotiating/closed
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

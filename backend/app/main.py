@@ -28,10 +28,20 @@ from app.api.backup import router as backup_router
 from app.api.products import router as products_router
 from app.api.dashboard import router as dashboard_router
 
-# Configure logging
+# Configure logging (console + rotating file in backend/data/backend.log for easy diagnostics)
+from app.core.paths import get_app_dir as _get_app_dir
+_log_handlers: list[logging.Handler] = [logging.StreamHandler()]
+try:
+    _log_dir = os.path.join(_get_app_dir(), "data")
+    os.makedirs(_log_dir, exist_ok=True)
+    _log_handlers.append(logging.FileHandler(os.path.join(_log_dir, "backend.log"), encoding="utf-8"))
+except Exception:
+    pass
+
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=_log_handlers,
 )
 logger = logging.getLogger(__name__)
 
@@ -133,10 +143,18 @@ app.include_router(dashboard_router, prefix="/api")
 # Global exception handler for debugging
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    logger.error(
+        "Unhandled exception on %s %s: %s: %s",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+        exc,
+        exc_info=True,
+    )
+    detail = f"{type(exc).__name__}: {exc}" if settings.debug else f"服务器内部错误 ({type(exc).__name__}): {exc}"
     return JSONResponse(
         status_code=500,
-        content={"detail": str(exc), "type": type(exc).__name__},
+        content={"detail": detail, "type": type(exc).__name__},
     )
 
 
@@ -167,6 +185,21 @@ def _get_static_dir() -> str | None:
 
 _static_dir = _get_static_dir()
 if _static_dir:
+    from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
-    app.mount("/", StaticFiles(directory=_static_dir, html=True), name="static")
-    logger.info(f"Serving frontend static files from: {_static_dir}")
+
+    _assets_dir = os.path.join(_static_dir, "assets")
+    if os.path.isdir(_assets_dir):
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        """Serve static files or fall back to index.html for React BrowserRouter routes."""
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        candidate = os.path.normpath(os.path.join(_static_dir, full_path))
+        if os.path.isfile(candidate) and candidate.startswith(os.path.normpath(_static_dir)):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(_static_dir, "index.html"))
+
+    logger.info(f"Serving frontend SPA static files from: {_static_dir}")

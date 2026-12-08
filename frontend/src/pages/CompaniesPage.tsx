@@ -12,12 +12,14 @@ import {
 } from 'antd';
 import {
   PlusOutlined, SearchOutlined, StarOutlined, StarFilled,
-  DeleteOutlined, CopyOutlined, CheckOutlined,
+  DeleteOutlined, CopyOutlined, CheckOutlined, QuestionOutlined,
   MoreOutlined, BankOutlined, TeamOutlined, UserAddOutlined,
   DownloadOutlined, UploadOutlined, ExportOutlined, ReloadOutlined,
   ThunderboltOutlined, InfoCircleOutlined, UpOutlined, TagsOutlined,
-  MinusCircleOutlined,
+  MinusCircleOutlined, SendOutlined, CalendarOutlined,
 } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import QuickFollowUpModal from '../components/QuickFollowUpModal';
 import type { ColumnsType } from 'antd/es/table';
 import { companyApi } from '../api/companies';
 import { employeeApi } from '../api/employees';
@@ -40,19 +42,22 @@ import { useI18n } from '../i18n';
 const { Text, Paragraph } = Typography;
 
 const STATUS_OPTIONS = [
-  { value: 'valid', label: '✅ 有效', color: '#16a34a' },
-  { value: 'likely_valid', label: '❓ 可能有效', color: '#2563eb' },
-  { value: 'unknown', label: '❓ 未知', color: '#94a3b8' },
+  { value: 'valid', label: '有效', color: '#16a34a' },
+  { value: 'likely_valid', label: '可能有效', color: '#2563eb' },
+  { value: 'unknown', label: '未知', color: '#94a3b8' },
 ];
 
 function EmailVerifyIcon({ status, onStatusChange }: { status: string; onStatusChange?: (newStatus: string) => void }) {
+  const { t } = useI18n();
   const icon = status === 'valid'
-    ? <span style={{ color: '#16a34a' }}>✅</span>
+    ? <CheckOutlined style={{ color: '#16a34a', fontSize: 13 }} />
     : status === 'likely_valid'
-      ? <span style={{ color: '#2563eb' }}>❓</span>
-      : <span style={{ color: '#94a3b8' }}>❓</span>;
+      ? <QuestionOutlined style={{ color: '#2563eb', fontSize: 12 }} />
+      : <QuestionOutlined style={{ color: '#94a3b8', fontSize: 12 }} />;
 
-  if (!onStatusChange) return <Tooltip title={STATUS_OPTIONS.find(o => o.value === status)?.label || '未知'}>{icon}</Tooltip>;
+  if (!onStatusChange) {
+    return <Tooltip title={t(STATUS_OPTIONS.find(o => o.value === status)?.label || '未知')}>{icon}</Tooltip>;
+  }
 
   return (
     <Dropdown
@@ -60,14 +65,16 @@ function EmailVerifyIcon({ status, onStatusChange }: { status: string; onStatusC
       menu={{
         items: STATUS_OPTIONS.map(opt => ({
           key: opt.value,
-          label: opt.label,
+          label: t(opt.label),
           icon: status === opt.value ? <CheckOutlined style={{ color: opt.color }} /> : <span style={{ width: 14, display: 'inline-block' }} />,
         })),
         onClick: ({ key }) => { if (key !== status) onStatusChange(key); },
         selectedKeys: [status],
       }}
     >
-      <Tooltip title="点击修改状态">{icon}</Tooltip>
+      <Tooltip title={t('点击修改状态')}>
+        <span style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>{icon}</span>
+      </Tooltip>
     </Dropdown>
   );
 }
@@ -158,7 +165,23 @@ const ellipsisCell: CSSProperties = {
 
 export default function CompaniesPage() {
   const { t, lang } = useI18n();
-  const { selectedCountry, setSelectedCountry, companiesPage, setCompaniesPage, invalidate, settings, loadSettings } = useAppStore();
+  const navigate = useNavigate();
+  const { selectedCountry, setSelectedCountry, companiesPage, setCompaniesPage, setLetterGen, invalidate, settings, loadSettings } = useAppStore();
+  const [followUpTarget, setFollowUpTarget] = useState<{
+    companyId?: number; companyName?: string; employeeId?: number; employeeName?: string;
+  } | null>(null);
+  const [sortBy, setSortBy] = useState<string>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  const openWriteEmail = (comp: Company, emp?: Employee) => {
+    setLetterGen({
+      activeTab: 'generate',
+      selectedCompanyId: comp.id,
+      selectedEmployeeId: emp?.id,
+      activeLetterId: undefined,
+    });
+    navigate('/letter-generator');
+  };
 
   const emailCopyFormat = (settings as any)?.email_copy_format || '"{company_name} {full_name}-{position}" <{email}>';
   const deduceTemplateGroup = (settings as any)?.email_deduce_template_group || 'standard';
@@ -189,7 +212,7 @@ export default function CompaniesPage() {
 
   // ── Cached companies data ──
   const productFilterKey = productFilter.join(',');
-  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${showFavoritesOnly}:${currentPage}:${pageSize}`;
+  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${showFavoritesOnly}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
   const { data: companiesResult, loading, refresh: refreshCompanies } = useCachedData<PaginatedResult<Company>>(
     cacheKey,
     'companies',
@@ -200,10 +223,10 @@ export default function CompaniesPage() {
       industry: industryFilter,
       product_ids: productFilter.length ? productFilter : undefined,
       is_favorite: showFavoritesOnly || undefined,
-      sort_by: 'created_at', sort_order: 'desc',
+      sort_by: sortBy, sort_order: sortOrder,
     }),
     120_000,
-    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, showFavoritesOnly, currentPage, pageSize],
+    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, showFavoritesOnly, currentPage, pageSize, sortBy, sortOrder],
   );
   const companies = companiesResult ?? { items: [] as Company[], total: 0, page: 1, page_size: pageSize };
 
@@ -643,6 +666,10 @@ export default function CompaniesPage() {
         <Dropdown menu={{
           items: [
             { key: 'detail', icon: <BankOutlined />, label: t('查看详情'), onClick: () => openDetail(record) },
+            { key: 'write', icon: <SendOutlined style={{ color: '#4f46e5' }} />, label: t('写开发信 / 发邮件'), onClick: () => openWriteEmail(record) },
+            { key: 'followup', icon: <CalendarOutlined style={{ color: '#0ea5e9' }} />, label: t('添加跟进提醒'),
+              onClick: () => setFollowUpTarget({ companyId: record.id, companyName: record.name })
+            },
             { key: 'edit', icon: <MoreOutlined />, label: t('编辑'), onClick: () => openEdit(record) },
             { key: 'fav', icon: record.is_favorite ? <StarFilled style={{ color: '#f59e0b' }} /> : <StarOutlined />,
               label: record.is_favorite ? t('取消收藏') : t('添加收藏'),
@@ -783,6 +810,22 @@ export default function CompaniesPage() {
             columnWidth: SELECTION_COL_WIDTH,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),
           }}
+          onChange={(_pagination, _filters, sorter) => {
+            const s = Array.isArray(sorter) ? sorter[0] : sorter;
+            if (s && s.order && s.field) {
+              const fieldMap: Record<string, string> = {
+                name: 'name',
+                country: 'country',
+                industry: 'industry',
+                created_at: 'created_at',
+              };
+              setSortBy(fieldMap[String(s.field)] || 'created_at');
+              setSortOrder(s.order === 'ascend' ? 'asc' : 'desc');
+            } else {
+              setSortBy('created_at');
+              setSortOrder('desc');
+            }
+          }}
           pagination={{
             current: currentPage,
             pageSize: companies.page_size,
@@ -916,6 +959,20 @@ export default function CompaniesPage() {
       {/* Detail drawer */}
       <Drawer
         title={<Space><BankOutlined /> {detailCompany?.name}</Space>}
+        extra={detailCompany && (
+          <Space size={8}>
+            <Button size="small" type="primary" icon={<SendOutlined />} onClick={() => openWriteEmail(detailCompany)}>
+              {t('写开发信')}
+            </Button>
+            <Button
+              size="small"
+              icon={<CalendarOutlined />}
+              onClick={() => setFollowUpTarget({ companyId: detailCompany.id, companyName: detailCompany.name })}
+            >
+              {t('添加跟进')}
+            </Button>
+          </Space>
+        )}
         open={detailDrawerOpen}
         onClose={() => { setDetailDrawerOpen(false); addEmpForm.resetFields(); }}
         width="min(920px, 92vw)"
@@ -1040,6 +1097,15 @@ export default function CompaniesPage() {
           ]} />
         )}
       </Drawer>
+
+      <QuickFollowUpModal
+        open={!!followUpTarget}
+        onClose={() => setFollowUpTarget(null)}
+        companyId={followUpTarget?.companyId}
+        companyName={followUpTarget?.companyName}
+        employeeId={followUpTarget?.employeeId}
+        employeeName={followUpTarget?.employeeName}
+      />
     </div>
   );
 }

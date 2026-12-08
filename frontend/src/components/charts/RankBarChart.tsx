@@ -17,11 +17,18 @@ import { useI18n } from '../../i18n';
 
 export interface RankItem { name: string; count: number }
 
-export default function RankBarChart({ data, barColor = chartColors.categorical[0], valueSuffix = '', height = 220 }: {
+export default function RankBarChart({
+  data,
+  barColor = chartColors.categorical[0],
+  valueSuffix = '',
+  height = 220,
+  onItemClick,
+}: {
   data: RankItem[];
   barColor?: string;
   valueSuffix?: string;
   height?: number;
+  onItemClick?: (name: string) => void;
 }) {
   const { t } = useI18n();
   // 横向条形图按人眼习惯从大到小自上而下排列
@@ -47,7 +54,18 @@ export default function RankBarChart({ data, barColor = chartColors.categorical[
           tickFormatter={(v: string) => truncate(v, 7)}
         />
         <Tooltip content={<ChartTooltip valueSuffix={valueSuffix} />} cursor={{ fill: chartColors.grid }} />
-        <Bar dataKey="count" name={t('数量')} fill={barColor} radius={[0, 4, 4, 0]} maxBarSize={22}>
+        <Bar
+          dataKey="count"
+          name={t('数量')}
+          fill={barColor}
+          radius={[0, 4, 4, 0]}
+          maxBarSize={22}
+          style={onItemClick ? { cursor: 'pointer' } : undefined}
+          onClick={(entry) => {
+            const name = entry?.name;
+            if (name && onItemClick) onItemClick(String(name));
+          }}
+        >
           {/* 直接标注数值，省掉读者对着轴估读 */}
           <LabelList
             dataKey="count"

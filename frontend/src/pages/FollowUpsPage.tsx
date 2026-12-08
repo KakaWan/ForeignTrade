@@ -1,23 +1,27 @@
-/** Follow-ups page — redesigned with better UI, status badges, and filters. */
+/** Follow-ups page — status filters, company/employee linkage, edit modal, and jump to email composer. */
 
 import { useState } from 'react';
 import {
-  Card, Table, Button, Modal, Form, Input, DatePicker,
-  Space, Tag, message, Typography, Dropdown, Row, Col,
-  Badge, Empty, Popconfirm,
+  Card, Table, Button, Input, Space, Tag, message, Typography, Dropdown, Row, Col,
+  Badge, Empty, Popconfirm, Tooltip,
 } from 'antd';
 import {
-  PlusOutlined, CheckOutlined, DeleteOutlined,
+  PlusOutlined, CheckOutlined, DeleteOutlined, EditOutlined,
   ClockCircleOutlined, ExclamationCircleOutlined, CloseCircleOutlined,
-  MoreOutlined, SearchOutlined, ReloadOutlined, CalendarOutlined,
+  MoreOutlined, SearchOutlined, ReloadOutlined, SendOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
 import { useCachedData } from '../hooks/useCachedData';
 import { followUpApi } from '../api/followUps';
 import type { FollowUp } from '../types';
 import { useI18n } from '../i18n';
+import { parseServerTime } from '../utils/date';
+import QuickFollowUpModal from '../components/QuickFollowUpModal';
+import { PageHeader } from '../components/layout/PageContainer';
+import { colors } from '../theme/tokens';
 
 const { Text } = Typography;
 
@@ -30,88 +34,99 @@ const statusConfig: Record<string, { color: string; icon: React.ReactNode; label
 
 export default function FollowUpsPage() {
   const { t } = useI18n();
-  const { followUpsPage, setFollowUpsPage, invalidate } = useAppStore();
+  const navigate = useNavigate();
+  const followUpsPage = useAppStore((s) => s.followUpsPage);
+  const setFollowUpsPage = useAppStore((s) => s.setFollowUpsPage);
+  const setLetterGen = useAppStore((s) => s.setLetterGen);
+  const invalidate = useAppStore((s) => s.invalidate);
 
-  // ── Persisted filter state from store ──
   const { searchText, statusFilter } = followUpsPage;
   const setSearchText = (v: string) => setFollowUpsPage({ searchText: v });
   const setStatusFilter = (v: string | undefined) => setFollowUpsPage({ statusFilter: v });
 
-  // ── Cached follow-ups data ──
-  const cacheKey = `followUps:${statusFilter || ''}`;
   const { data: followUps, loading, refresh: refreshFollowUps } = useCachedData<FollowUp[]>(
-    cacheKey,
+    'followUps:all',
     'followUps',
-    async () => {
-      return followUpApi.list();
-    },
+    async () => followUpApi.list(),
     120_000,
-    [statusFilter],
+    [],
   );
   const allFollowUps = followUps ?? [];
 
-  // Create modal
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [createForm] = Form.useForm();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingFollowUp, setEditingFollowUp] = useState<FollowUp | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
-
-  const handleCreate = async () => {
-    try {
-      const values = await createForm.validateFields();
-      await followUpApi.create({ ...values, reminder_date: values.reminder_date.format('YYYY-MM-DD HH:mm:ss') });
-      message.success('提醒已创建');
-      setCreateModalOpen(false);
-      createForm.resetFields();
-      refreshFollowUps();
-      invalidate(['dashboard']);
-    } catch { /* validation error */ }
-  };
 
   const handleStatusChange = async (id: number, status: string) => {
     try {
       await followUpApi.update(id, { status });
-      message.success('状态已更新');
+      message.success(t('状态已更新'));
       refreshFollowUps();
       invalidate(['dashboard']);
-    } catch { message.error('更新失败'); }
+    } catch {
+      message.error(t('更新失败'));
+    }
   };
 
   const handleDelete = async (id: number) => {
-    await followUpApi.delete(id);
-    message.success('已删除');
-    refreshFollowUps();
-    invalidate(['dashboard']);
+    try {
+      await followUpApi.delete(id);
+      message.success(t('已删除'));
+      refreshFollowUps();
+      invalidate(['dashboard']);
+    } catch {
+      message.error(t('删除失败'));
+    }
   };
 
-  // Stats
+  const handleWriteFollowUpEmail = (record: FollowUp) => {
+    setLetterGen({
+      activeTab: 'generate',
+      selectedCompanyId: record.company_id || undefined,
+      selectedEmployeeId: record.employee_id || undefined,
+      activeLetterId: undefined,
+    });
+    navigate('/letter-generator');
+  };
+
   const stats = {
-    pending: allFollowUps.filter(f => f.status === 'pending').length,
-    overdue: allFollowUps.filter(f => f.status === 'overdue').length,
-    completed: allFollowUps.filter(f => f.status === 'completed').length,
-    cancelled: allFollowUps.filter(f => f.status === 'cancelled').length,
+    pending: allFollowUps.filter((f) => f.status === 'pending').length,
+    overdue: allFollowUps.filter((f) => f.status === 'overdue').length,
+    completed: allFollowUps.filter((f) => f.status === 'completed').length,
+    cancelled: allFollowUps.filter((f) => f.status === 'cancelled').length,
   };
 
-  const filteredData = searchText
-    ? allFollowUps.filter(f =>
-        (f.title || '').toLowerCase().includes(searchText.toLowerCase()) ||
-        (f.company_name || '').toLowerCase().includes(searchText.toLowerCase()) ||
-        (f.employee_name || '').toLowerCase().includes(searchText.toLowerCase())
-      )
-    : allFollowUps;
+  const filteredData = allFollowUps.filter((f) => {
+    if (statusFilter && f.status !== statusFilter) return false;
+    if (searchText) {
+      const q = searchText.toLowerCase();
+      return (
+        (f.title || '').toLowerCase().includes(q) ||
+        (f.company_name || '').toLowerCase().includes(q) ||
+        (f.employee_name || '').toLowerCase().includes(q) ||
+        (f.notes || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   const columns: ColumnsType<FollowUp> = [
     {
       title: t('提醒日期'),
       dataIndex: 'reminder_date',
       key: 'reminder_date',
-      width: 110,
-      sorter: (a, b) => new Date(a.reminder_date).getTime() - new Date(b.reminder_date).getTime(),
-      render: (d: string) => {
-        const isOverdue = dayjs(d).isBefore(dayjs(), 'day');
+      width: 135,
+      sorter: (a, b) => (parseServerTime(a.reminder_date)?.valueOf() ?? 0) - (parseServerTime(b.reminder_date)?.valueOf() ?? 0),
+      render: (d: string, record: FollowUp) => {
+        const dt = parseServerTime(d);
+        if (!dt) return <Text type="secondary">-</Text>;
+        const isOverdue = record.status === 'pending' && dt.isBefore(dayjs(), 'day');
         return (
           <Space size={4}>
             {isOverdue && <ExclamationCircleOutlined style={{ color: '#dc2626', fontSize: 12 }} />}
-            <Text style={{ fontSize: 13 }}>{dayjs(d).format('MM-DD')}</Text>
+            <Text style={{ fontSize: 13, color: isOverdue ? '#dc2626' : undefined }}>
+              {dt.format('YYYY-MM-DD')}
+            </Text>
           </Space>
         );
       },
@@ -120,7 +135,7 @@ export default function FollowUpsPage() {
       title: t('标题'),
       dataIndex: 'title',
       key: 'title',
-      width: 200,
+      width: 210,
       ellipsis: true,
       render: (value: string) => <Text strong style={{ fontSize: 13 }}>{value || t('未命名')}</Text>,
     },
@@ -128,7 +143,7 @@ export default function FollowUpsPage() {
       title: t('关联企业'),
       dataIndex: 'company_name',
       key: 'company_name',
-      width: 150,
+      width: 160,
       ellipsis: true,
       render: (v: string) => v || <Text type="secondary">-</Text>,
     },
@@ -136,7 +151,7 @@ export default function FollowUpsPage() {
       title: t('关联员工'),
       dataIndex: 'employee_name',
       key: 'employee_name',
-      width: 120,
+      width: 130,
       ellipsis: true,
       render: (v: string) => v || <Text type="secondary">-</Text>,
     },
@@ -146,8 +161,6 @@ export default function FollowUpsPage() {
       key: 'status',
       width: 100,
       align: 'center',
-      filters: Object.entries(statusConfig).map(([k, v]) => ({ text: v.label, value: k })),
-      onFilter: (value, record) => record.status === value,
       render: (s: string) => {
         const cfg = statusConfig[s] || { color: '#94a3b8', label: s };
         return <Tag color={cfg.color} style={{ borderRadius: 12, fontSize: 12 }}>{t(cfg.label)}</Tag>;
@@ -163,31 +176,73 @@ export default function FollowUpsPage() {
     {
       title: t('操作'),
       key: 'actions',
-      width: 80,
+      width: 120,
       fixed: 'right',
       align: 'center',
-      render: (_: unknown, record: FollowUp) => (
-        <Dropdown menu={{
-          items: [
-            ...(record.status === 'pending' ? [
-              { key: 'complete', icon: <CheckOutlined style={{ color: '#16a34a' }} />, label: t('标记完成'), onClick: () => handleStatusChange(record.id, 'completed') },
-              { key: 'cancel', icon: <CloseCircleOutlined />, label: t('取消'), onClick: () => handleStatusChange(record.id, 'cancelled') },
-            ] : []),
-            ...(record.status === 'overdue' ? [
-              { key: 'complete', icon: <CheckOutlined style={{ color: '#16a34a' }} />, label: t('标记完成'), onClick: () => handleStatusChange(record.id, 'completed') },
-            ] : []),
-            { type: 'divider' as const },
-            { key: 'del', icon: <DeleteOutlined />, label: t('删除'), danger: true, onClick: () => handleDelete(record.id) },
-          ].filter(i => i.type === 'divider' || 'key' in i),
-        }} trigger={['click']}>
-          <Button size="small" type="text" icon={<MoreOutlined />} />
-        </Dropdown>
-      ),
+      render: (_: unknown, record: FollowUp) => {
+        const menuItems: any[] = [];
+        if (record.status === 'pending' || record.status === 'overdue') {
+          menuItems.push({
+            key: 'complete',
+            icon: <CheckOutlined style={{ color: '#16a34a' }} />,
+            label: t('标记完成'),
+            onClick: () => handleStatusChange(record.id, 'completed'),
+          });
+        }
+        if (record.status === 'pending') {
+          menuItems.push({
+            key: 'cancel',
+            icon: <CloseCircleOutlined />,
+            label: t('取消'),
+            onClick: () => handleStatusChange(record.id, 'cancelled'),
+          });
+        }
+        menuItems.push({
+          key: 'edit',
+          icon: <EditOutlined />,
+          label: t('编辑'),
+          onClick: () => {
+            setEditingFollowUp(record);
+            setModalOpen(true);
+          },
+        });
+        menuItems.push({ type: 'divider' as const });
+        menuItems.push({
+          key: 'del',
+          icon: <DeleteOutlined />,
+          label: t('删除'),
+          danger: true,
+          onClick: () => handleDelete(record.id),
+        });
+
+        return (
+          <Space size={2}>
+            {(record.company_id || record.employee_id) && (
+              <Tooltip title={t('写跟进邮件')}>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<SendOutlined style={{ color: '#4f46e5' }} />}
+                  onClick={() => handleWriteFollowUpEmail(record)}
+                />
+              </Tooltip>
+            )}
+            <Dropdown menu={{ items: menuItems }} trigger={['click']}>
+              <Button size="small" type="text" icon={<MoreOutlined />} />
+            </Dropdown>
+          </Space>
+        );
+      },
     },
   ];
 
   return (
-    <div style={{ padding: '16px 20px', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ padding: '20px 24px', height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <PageHeader
+        title={t('跟进提醒')}
+        icon={<ClockCircleOutlined style={{ color: colors.primary }} />}
+        subtitle={t('跟踪客户开发节奏，点击状态卡筛选或直接跳转写跟进邮件')}
+      />
       {/* Stats row */}
       <Row gutter={12} style={{ marginBottom: 16 }}>
         {Object.entries(stats).map(([key, count]) => {
@@ -196,7 +251,13 @@ export default function FollowUpsPage() {
             <Col key={key}>
               <Card
                 size="small"
-                style={{ borderRadius: 10, cursor: 'pointer', border: statusFilter === key ? `2px solid ${cfg.color}` : '1px solid #e2e8f0', minWidth: 100, textAlign: 'center' }}
+                style={{
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  border: statusFilter === key ? `2px solid ${cfg.color}` : '1px solid #e2e8f0',
+                  minWidth: 100,
+                  textAlign: 'center',
+                }}
                 onClick={() => setStatusFilter(statusFilter === key ? undefined : key)}
                 styles={{ body: { padding: '8px 16px' } }}
               >
@@ -212,15 +273,15 @@ export default function FollowUpsPage() {
       </Row>
 
       {/* Toolbar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <Space size={8}>
           <Input
-            placeholder={t('搜索标题/企业/员工')}
+            placeholder={t('搜索标题/企业/员工/备注')}
             prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
             allowClear
-            style={{ width: 220 }}
+            style={{ width: 240 }}
             value={searchText}
-            onChange={e => setSearchText(e.target.value)}
+            onChange={(e) => setSearchText(e.target.value)}
           />
           {statusFilter && (
             <Tag closable onClose={() => setStatusFilter(undefined)} color={statusConfig[statusFilter]?.color}>
@@ -232,31 +293,68 @@ export default function FollowUpsPage() {
           {selectedRowKeys.length > 0 && (
             <>
               <Text type="secondary" style={{ fontSize: 12 }}>{t('已选 {count} 项', { count: selectedRowKeys.length })}</Text>
-              <Dropdown menu={{ items: [
-                { key: 'complete', icon: <CheckOutlined style={{ color: '#16a34a' }} />, label: t('批量标记完成'), onClick: async () => {
-                  await followUpApi.batchUpdateStatus(selectedRowKeys, 'completed');
-                  message.success(t('已完成 {count} 条', { count: selectedRowKeys.length }));
-                  setSelectedRowKeys([]); refreshFollowUps(); invalidate(['dashboard']);
-                }},
-                { key: 'cancel', icon: <CloseCircleOutlined />, label: t('批量取消'), onClick: async () => {
-                  await followUpApi.batchUpdateStatus(selectedRowKeys, 'cancelled');
-                  message.success(t('已取消 {count} 条', { count: selectedRowKeys.length }));
-                  setSelectedRowKeys([]); refreshFollowUps(); invalidate(['dashboard']);
-                }},
-              ] }} trigger={['click']}>
+              <Dropdown
+                menu={{
+                  items: [
+                    {
+                      key: 'complete',
+                      icon: <CheckOutlined style={{ color: '#16a34a' }} />,
+                      label: t('批量标记完成'),
+                      onClick: async () => {
+                        try {
+                          await followUpApi.batchUpdateStatus(selectedRowKeys, 'completed');
+                          message.success(t('已完成 {count} 条', { count: selectedRowKeys.length }));
+                          setSelectedRowKeys([]);
+                          refreshFollowUps();
+                          invalidate(['dashboard']);
+                        } catch { message.error(t('批量更新失败')); }
+                      },
+                    },
+                    {
+                      key: 'cancel',
+                      icon: <CloseCircleOutlined />,
+                      label: t('批量取消'),
+                      onClick: async () => {
+                        try {
+                          await followUpApi.batchUpdateStatus(selectedRowKeys, 'cancelled');
+                          message.success(t('已取消 {count} 条', { count: selectedRowKeys.length }));
+                          setSelectedRowKeys([]);
+                          refreshFollowUps();
+                          invalidate(['dashboard']);
+                        } catch { message.error(t('批量更新失败')); }
+                      },
+                    },
+                  ],
+                }}
+                trigger={['click']}
+              >
                 <Button icon={<MoreOutlined />} size="small">{t('批量操作')}</Button>
               </Dropdown>
-              <Popconfirm title={t('确定删除 {count} 条提醒？', { count: selectedRowKeys.length })} onConfirm={async () => {
-                await followUpApi.batchDelete(selectedRowKeys);
-                message.success(t('已删除 {count} 条', { count: selectedRowKeys.length }));
-                setSelectedRowKeys([]); refreshFollowUps(); invalidate(['dashboard']);
-              }}>
+              <Popconfirm
+                title={t('确定删除 {count} 条提醒？', { count: selectedRowKeys.length })}
+                onConfirm={async () => {
+                  try {
+                    await followUpApi.batchDelete(selectedRowKeys);
+                    message.success(t('已删除 {count} 条', { count: selectedRowKeys.length }));
+                    setSelectedRowKeys([]);
+                    refreshFollowUps();
+                    invalidate(['dashboard']);
+                  } catch { message.error(t('批量删除失败')); }
+                }}
+              >
                 <Button danger icon={<DeleteOutlined />} size="small">{t('批量删除')}</Button>
               </Popconfirm>
             </>
           )}
           <Button icon={<ReloadOutlined />} onClick={refreshFollowUps} loading={loading}>{t('刷新')}</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              setEditingFollowUp(null);
+              setModalOpen(true);
+            }}
+          >
             {t('新增提醒')}
           </Button>
         </Space>
@@ -282,28 +380,16 @@ export default function FollowUpsPage() {
         />
       </div>
 
-      {/* Create modal */}
-      <Modal
-        title={<Space><CalendarOutlined /> {t('新增跟进提醒')}</Space>}
-        open={createModalOpen}
-        onOk={handleCreate}
-        onCancel={() => setCreateModalOpen(false)}
-        okText={t('创建')}
-        width={480}
-        destroyOnClose
-      >
-        <Form form={createForm} layout="vertical" size="middle">
-          <Form.Item label={t('标题')} name="title" rules={[{ required: true }]}>
-            <Input placeholder={t('如: 第二次跟进')} />
-          </Form.Item>
-          <Form.Item label={t('提醒日期')} name="reminder_date" rules={[{ required: true }]}>
-            <DatePicker style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label={t('备注')} name="notes">
-            <Input.TextArea rows={3} placeholder={t('跟进内容...')} />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {/* Create / Edit Modal with Company & Employee linkage */}
+      <QuickFollowUpModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingFollowUp(null);
+        }}
+        editingFollowUp={editingFollowUp}
+        onSuccess={() => refreshFollowUps()}
+      />
     </div>
   );
 }

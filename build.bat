@@ -81,19 +81,14 @@ if not exist "%DIST_DIR%\data" mkdir "%DIST_DIR%\data"
 if not exist "%DIST_DIR%\data\backups" mkdir "%DIST_DIR%\data\backups"
 echo   [OK] Data directory created (empty)
 
-REM Config template (strip secrets for distribution)
-if exist "%BACKEND_DIR%\config.json" (
-    copy /y "%BACKEND_DIR%\config.json" "%DIST_DIR%\config.json.example" >nul
-    echo   [OK] Config template copied
-)
+REM Config template (generate sanitized example without secrets)
+"%VENV_DIR%\Scripts\python.exe" -c "import json, pathlib; p = pathlib.Path(r'%DIST_DIR%\config.json.example'); p.write_text(json.dumps({'ai_provider':'anthropic','anthropic_api_key':'','openai_api_key':'','smtp_host':'','smtp_port':587,'smtp_user':'','smtp_password':'','smtp_use_tls':True}, indent=2), encoding='utf-8')"
+echo   [OK] Sanitized config.json.example generated
 
-REM .env template
+REM .env template (never copy live .env with real secrets)
 if exist "%BACKEND_DIR%\.env.example" (
     copy /y "%BACKEND_DIR%\.env.example" "%DIST_DIR%\.env.example" >nul
-    echo   [OK] .env template copied
-) else if exist "%BACKEND_DIR%\.env" (
-    copy /y "%BACKEND_DIR%\.env" "%DIST_DIR%\.env.example" >nul
-    echo   [OK] .env template copied (from .env)
+    echo   [OK] .env.example copied
 )
 
 echo   [OK] Runtime data copy complete

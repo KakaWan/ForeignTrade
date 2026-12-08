@@ -733,7 +733,8 @@ async def import_from_user_template(
             # Parse phone column
             phone_info = _parse_phone_column(phone_col)
 
-            # ── Find or create company (merge-on-duplicate) ──
+            # ── Find or create company (merge-on-duplicate, isolated by savepoint) ──
+            savepoint = await db.begin_nested()
             company_id = _company_cache.get(company_name)
             company = None
 
@@ -878,12 +879,14 @@ async def import_from_user_template(
 
             try:
                 await db.flush()
+                await savepoint.commit()
             except Exception as flush_err:
-                await db.rollback()
+                await savepoint.rollback()
                 result["errors"].append(f"Row {row_idx}: {str(flush_err)}")
 
         except Exception as e:
-            await db.rollback()
+            if "savepoint" in locals() and savepoint.is_active:
+                await savepoint.rollback()
             result["errors"].append(f"Row {row_idx}: {str(e)}")
 
     # Record import

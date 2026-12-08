@@ -55,6 +55,8 @@ class FollowUpCreate(BaseModel):
 
 
 class FollowUpUpdate(BaseModel):
+    employee_id: Optional[int] = None
+    company_id: Optional[int] = None
     reminder_date: Optional[datetime] = None
     status: Optional[str] = None
     title: Optional[str] = None

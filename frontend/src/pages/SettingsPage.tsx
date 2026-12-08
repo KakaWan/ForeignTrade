@@ -15,12 +15,16 @@ import {
   DownloadOutlined, UploadOutlined,
 } from '@ant-design/icons';
 import { settingsApi } from '../api/settings';
+import api from '../api/client';
 import { backupApi } from '../api/backup';
+import ProductManagerModal from '../components/ProductManagerModal';
+import { PageHeader } from '../components/layout/PageContainer';
+import { colors } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
-import type { EmailPattern, AiPatternItem, BackupItem } from '../types';
+import type { EmailPattern, AiPatternItem, BackupItem, SmtpDnsCheckResult } from '../types';
 import { useI18n } from '../i18n';
 
-const { Text, Paragraph, Title } = Typography;
+const { Text, Paragraph } = Typography;
 
 // Masked values from server look like "****abcd" — don't send these back
 const isMasked = (v: string) => /^\*{2,}/.test(v);
@@ -32,6 +36,12 @@ export default function SettingsPage() {
   const [patterns, setPatterns] = useState<EmailPattern[]>([]);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpTestResult, setSmtpTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [dnsChecking, setDnsChecking] = useState(false);
+  const [dnsResult, setDnsResult] = useState<SmtpDnsCheckResult | null>(null);
+  const [viewingPatternGroup, setViewingPatternGroup] = useState<string>('standard');
+  const [productModalOpen, setProductModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Pattern add modal
@@ -98,6 +108,9 @@ export default function SettingsPage() {
   const syncFromServer = (data: any) => {
     setSettings(data as Record<string, unknown>);
     setStoreSettings(data);  // Sync to global store so other pages see updated settings
+    if (data.email_deduce_template_group) {
+      setViewingPatternGroup(data.email_deduce_template_group);
+    }
     aiForm.setFieldsValue({
       ai_provider: data.ai_provider || 'anthropic',
       anthropic_api_key: data.anthropic_api_key ?? '',
@@ -115,6 +128,14 @@ export default function SettingsPage() {
       smtp_user: data.smtp_user || '',
       smtp_password: data.smtp_password ?? '',
       smtp_use_tls: data.smtp_use_tls ?? true,
+      smtp_from_name: data.smtp_from_name || '',
+      smtp_reply_to: data.smtp_reply_to || '',
+      smtp_daily_limit: data.smtp_daily_limit ?? 30,
+      smtp_hourly_limit: data.smtp_hourly_limit ?? 10,
+      smtp_min_interval_seconds: data.smtp_min_interval_seconds ?? 90,
+      smtp_recipient_cooldown_hours: data.smtp_recipient_cooldown_hours ?? 24,
+      smtp_append_opt_out: data.smtp_append_opt_out ?? true,
+      smtp_opt_out_text: data.smtp_opt_out_text || '',
     });
   };
 
@@ -144,6 +165,35 @@ export default function SettingsPage() {
     }
   };
 
+  const handleTestSmtp = async (sendTestEmail = false) => {
+    setSmtpTesting(true);
+    setSmtpTestResult(null);
+    try {
+      const res = await settingsApi.testSmtp(sendTestEmail);
+      setSmtpTestResult({
+        success: res.success,
+        message: res.success ? (res.message || 'SMTP 连接成功') : (res.error || 'SMTP 连接失败'),
+      });
+    } catch (err: any) {
+      setSmtpTestResult({ success: false, message: 'SMTP 测试失败: ' + (err?._userMessage || err?.message || '') });
+    } finally {
+      setSmtpTesting(false);
+    }
+  };
+
+  const handleCheckSmtpDns = async () => {
+    setDnsChecking(true);
+    setDnsResult(null);
+    try {
+      const res = await settingsApi.smtpDnsCheck();
+      setDnsResult(res);
+    } catch {
+      message.error('域名 DNS 检查失败');
+    } finally {
+      setDnsChecking(false);
+    }
+  };
+
   const handleTestAi = async () => {
     setTesting(true); setTestResult(null);
     try {
@@ -159,10 +209,12 @@ export default function SettingsPage() {
 
   const handleTogglePattern = async (patternId: number, enabled: boolean) => {
     try {
-      await fetch(`/api/email-patterns/${patternId}?is_enabled=${enabled}`, { method: 'PUT' });
+      await api.put(`/email-patterns/${patternId}`, { is_enabled: enabled });
       loadPatterns();
-      message.success('已更新');
-    } catch { message.error('更新失败'); }
+      message.success(t('已更新'));
+    } catch {
+      message.error(t('更新失败'));
+    }
   };
 
   if (loading) {
@@ -244,8 +296,12 @@ export default function SettingsPage() {
   };
 
   return (
-    <div style={{ padding: '16px 20px', maxWidth: 960, margin: '0 auto' }}>
-      <Title level={4} style={{ marginBottom: 16, color: '#1e293b' }}>⚙️ {t('系统设置')}</Title>
+    <div style={{ padding: '20px 24px', maxWidth: 1000, margin: '0 auto' }}>
+      <PageHeader
+        title={t('系统设置')}
+        icon={<ApiOutlined style={{ color: colors.primary }} />}
+        subtitle={t('管理 AI 模型、SMTP 发信与防封限速、邮箱推导规则及数据备份')}
+      />
 
       <Tabs
         type="card"
@@ -489,7 +545,8 @@ export default function SettingsPage() {
                   <Alert type="info" message="暂无推导模式数据" description="请确保后端服务正常运行" showIcon />
                 ) : (
                   <Tabs
-                    activeKey={(settings as any)?.email_deduce_template_group || 'standard'}
+                    activeKey={viewingPatternGroup}
+                    onChange={setViewingPatternGroup}
                     items={['conservative', 'standard', 'comprehensive'].map((group) => {
                       const isActive = (settings as any)?.email_deduce_template_group === group;
                       const groupPatterns = patterns.filter((p) => p.template_group === group);
@@ -651,26 +708,128 @@ export default function SettingsPage() {
           },
           {
             key: 'smtp',
-            label: <span><MailOutlined /> {t('SMTP 配置')}</span>,
+            label: <span><MailOutlined /> {t('SMTP 发件与防封')}</span>,
             children: (
               <Card style={{ borderRadius: 12, border: '1px solid #e2e8f0' }} styles={{ body: { padding: 24 } }}>
-                <Alert type="info" message={t('SMTP 为未来自动发送功能预留')}
-                  description={t('当前版本仅支持手动发送模式，填写后将在后续版本中启用自动发送功能')}
-                  style={{ marginBottom: 16 }} showIcon />
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 16 }}
+                  message={t('支持真实 SMTP 发信与合规防封保护')}
+                  description={t('请使用邮箱服务商提供的专用授权码/应用密码（如 Gmail App Password、腾讯/阿里/网易企业邮授权码）。系统内置每日/每小时限额、最小发信间隔、同收件人冷却期及发前垃圾词体检，保护您的发件邮箱信誉。')}
+                />
+                <div style={{ marginBottom: 14, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>{t('常用预设')}：</Text>
+                  {[
+                    { name: 'Gmail (587)', host: 'smtp.gmail.com', port: 587, tls: true },
+                    { name: 'Outlook / 365 (587)', host: 'smtp.office365.com', port: 587, tls: true },
+                    { name: '腾讯企业邮 (465)', host: 'smtp.exmail.qq.com', port: 465, tls: true },
+                    { name: '阿里企业邮 (465)', host: 'smtp.qiye.aliyun.com', port: 465, tls: true },
+                    { name: '网易企业邮 (465)', host: 'smtphz.qiye.163.com', port: 465, tls: true },
+                  ].map((p) => (
+                    <Button
+                      key={p.name}
+                      size="small"
+                      onClick={() => smtpForm.setFieldsValue({ smtp_host: p.host, smtp_port: p.port, smtp_use_tls: p.tls })}
+                      style={{ fontSize: 11 }}
+                    >
+                      {p.name}
+                    </Button>
+                  ))}
+                </div>
+
                 <Form form={smtpForm} layout="vertical">
                   <Row gutter={16}>
-                    <Col span={16}><Form.Item label={t('SMTP 主机')} name="smtp_host"><Input placeholder="smtp.gmail.com" /></Form.Item></Col>
-                    <Col span={8}><Form.Item label={t('端口')} name="smtp_port"><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item></Col>
+                    <Col span={16}><Form.Item label={t('SMTP 服务器')} name="smtp_host"><Input placeholder="smtp.gmail.com" /></Form.Item></Col>
+                    <Col span={8}><Form.Item label={t('端口 (465 SSL / 587 STARTTLS)')} name="smtp_port"><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item></Col>
                   </Row>
                   <Row gutter={16}>
-                    <Col span={12}><Form.Item label={t('用户名')} name="smtp_user"><Input placeholder="your@email.com" /></Form.Item></Col>
-                    <Col span={12}><Form.Item label={t('密码')} name="smtp_password"><Input.Password /></Form.Item></Col>
+                    <Col span={12}><Form.Item label={t('发件邮箱账号')} name="smtp_user"><Input placeholder="sales@yourcompany.com" /></Form.Item></Col>
+                    <Col span={12}><Form.Item label={t('授权码 / 应用密码')} name="smtp_password"><Input.Password placeholder={t('留空或保持星号则不修改')} /></Form.Item></Col>
                   </Row>
-                  <Form.Item label={t('使用 TLS')} name="smtp_use_tls" valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                  <Button type="primary" icon={<SaveOutlined />} onClick={handleSaveSmtp}>{t('保存 SMTP 设置')}</Button>
+                  <Row gutter={16}>
+                    <Col span={10}><Form.Item label={t('默认发件人显示名')} name="smtp_from_name"><Input placeholder="Alex Chen - Suntex" /></Form.Item></Col>
+                    <Col span={10}><Form.Item label={t('默认回复地址 (Reply-To)')} name="smtp_reply_to"><Input placeholder={t('留空则同发件邮箱')} /></Form.Item></Col>
+                    <Col span={4}>
+                      <Form.Item label={t('启用 TLS')} name="smtp_use_tls" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+
+                  <Divider orientation="left" style={{ fontSize: 13 }}>{t('合规防限制 / 邮箱信誉保护')}</Divider>
+                  <Row gutter={16}>
+                    <Col span={6}>
+                      <Form.Item label={t('24 小时上限')} name="smtp_daily_limit" tooltip={t('新邮箱建议 15–30 封/天逐步预热，老企业邮建议 ≤ 80 封/天')}>
+                        <InputNumber min={1} max={500} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item label={t('每小时上限')} name="smtp_hourly_limit" tooltip={t('避免短时间突发群发触发服务商风控')}>
+                        <InputNumber min={1} max={100} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item label={t('最小间隔 (秒)')} name="smtp_min_interval_seconds" tooltip={t('连续两封 SMTP 邮件之间的最小等待秒数，建议 60–180 秒')}>
+                        <InputNumber min={10} max={3600} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item label={t('同收件人冷却 (小时)')} name="smtp_recipient_cooldown_hours" tooltip={t('同一收件人在此时间内禁止重复发送，防止误发被投诉')}>
+                        <InputNumber min={0} max={720} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Row gutter={16} align="middle">
+                    <Col span={6}>
+                      <Form.Item label={t('默认附带合规退订提示')} name="smtp_append_opt_out" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                    </Col>
+                    <Col span={18}>
+                      <Form.Item label={t('退订提示文案')} name="smtp_opt_out_text">
+                        <Input placeholder='If you prefer not to receive further emails from us, simply reply with "unsubscribe".' />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+
+                  <Space wrap>
+                    <Button type="primary" icon={<SaveOutlined />} onClick={handleSaveSmtp}>{t('保存 SMTP 设置')}</Button>
+                    <Button onClick={() => handleTestSmtp(false)} loading={smtpTesting}>{t('测试连接')}</Button>
+                    <Button onClick={() => handleTestSmtp(true)} loading={smtpTesting}>{t('发送测试邮件给自己')}</Button>
+                    <Button onClick={handleCheckSmtpDns} loading={dnsChecking}>{t('体检发件域名 SPF/DMARC')}</Button>
+                  </Space>
                 </Form>
+
+                {smtpTestResult && (
+                  <Alert
+                    style={{ marginTop: 14 }}
+                    type={smtpTestResult.success ? 'success' : 'error'}
+                    showIcon
+                    message={smtpTestResult.message}
+                  />
+                )}
+
+                {dnsResult && (
+                  <Alert
+                    style={{ marginTop: 14 }}
+                    type={dnsResult.spf_ok && dnsResult.dmarc_ok ? 'success' : 'warning'}
+                    showIcon
+                    message={`${t('域名送达认证体检')} (${dnsResult.domain || '-'})`}
+                    description={
+                      <div style={{ fontSize: 12 }}>
+                        <Space size={8} style={{ marginBottom: 6 }}>
+                          <Tag color={dnsResult.mx_ok ? 'green' : 'red'}>MX: {dnsResult.mx_ok ? 'OK' : '缺失'}</Tag>
+                          <Tag color={dnsResult.spf_ok ? 'green' : 'orange'}>SPF: {dnsResult.spf_ok ? 'OK' : '未配置'}</Tag>
+                          <Tag color={dnsResult.dmarc_ok ? 'green' : 'orange'}>DMARC: {dnsResult.dmarc_ok ? 'OK' : '未配置'}</Tag>
+                        </Space>
+                        {dnsResult.recommendations.map((rec, i) => (
+                          <div key={i}>• {rec}</div>
+                        ))}
+                      </div>
+                    }
+                  />
+                )}
               </Card>
             ),
           },
@@ -681,7 +840,7 @@ export default function SettingsPage() {
           },
           {
             key: 'system',
-            label: `📊 ${t('系统信息')}`,
+            label: <span><InfoCircleOutlined /> {t('系统与字典')}</span>,
             children: (
               <Card style={{ borderRadius: 12, border: '1px solid #e2e8f0' }} styles={{ body: { padding: 24 } }}>
                 <Row gutter={[16, 16]}>
@@ -708,10 +867,52 @@ export default function SettingsPage() {
                   </Col>
                 </Row>
                 <Divider />
-                <Row gutter={[16, 8]}>
-                  <Col span={12}><Text type="secondary">{t('默认分页大小')}：</Text><Text>{(settings as any)?.default_page_size || 20}</Text></Col>
-                  <Col span={12}><Text type="secondary">{t('邮箱验证并发数')}：</Text><Text>{(settings as any)?.email_verify_max_concurrent || 5}</Text></Col>
+                <Row gutter={[16, 16]} align="middle">
+                  <Col span={8}>
+                    <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('默认列表每页条数')}</Text>
+                    <InputNumber
+                      min={10}
+                      max={100}
+                      step={10}
+                      value={(settings as any)?.default_page_size || 20}
+                      onChange={async (val) => {
+                        if (!val) return;
+                        try {
+                          const updated = await settingsApi.update({ default_page_size: val });
+                          syncFromServer(updated);
+                          message.success(t('默认分页大小已更新'));
+                        } catch { message.error(t('更新失败')); }
+                      }}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('邮箱验证超时 (秒)')}</Text>
+                    <InputNumber
+                      min={3}
+                      max={30}
+                      value={(settings as any)?.email_verify_timeout || 10}
+                      onChange={async (val) => {
+                        if (!val) return;
+                        try {
+                          const updated = await settingsApi.update({ email_verify_timeout: val });
+                          syncFromServer(updated);
+                          message.success(t('验证超时已更新'));
+                        } catch { message.error(t('更新失败')); }
+                      }}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('基础业务字典')}</Text>
+                    <Button onClick={() => setProductModalOpen(true)}>
+                      {t('管理客户产品/业务目录')}
+                    </Button>
+                  </Col>
                 </Row>
+                <ProductManagerModal
+                  open={productModalOpen}
+                  onClose={() => setProductModalOpen(false)}
+                  onChanged={() => invalidate(['companies', 'employees', 'dashboard'])}
+                />
               </Card>
             ),
           },

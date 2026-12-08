@@ -15,7 +15,7 @@ const { Text } = Typography;
 
 export interface StatusItem { name: string; count: number }
 
-export default function StatusBreakdown({ data, labels, colors, unit, emptyText }: {
+export default function StatusBreakdown({ data, labels, colors, unit, emptyText, onItemClick }: {
   data: StatusItem[];
   /** 原始值 → 中文标签（如 new → 新建） */
   labels: Record<string, string>;
@@ -23,6 +23,7 @@ export default function StatusBreakdown({ data, labels, colors, unit, emptyText 
   colors?: Record<string, string>;
   unit?: string;
   emptyText?: string;
+  onItemClick?: (name: string) => void;
 }) {
   const { t } = useI18n();
   const items = data.filter(d => d.count > 0);
@@ -43,7 +44,10 @@ export default function StatusBreakdown({ data, labels, colors, unit, emptyText 
   // 既守住「一根柱子的柱状图」这条反模式，又不会让卡片显得空。
   if (items.length === 1) {
     return (
-      <div>
+      <div
+        onClick={() => onItemClick?.(items[0].name)}
+        style={onItemClick ? { cursor: 'pointer' } : undefined}
+      >
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
           <span style={{
             fontSize: fontSize.metric, fontWeight: 700, color: themeColors.ink,
@@ -71,11 +75,13 @@ export default function StatusBreakdown({ data, labels, colors, unit, emptyText 
           <div
             key={d.name}
             title={`${labels[d.name] ?? d.name} ${d.count}`}
+            onClick={() => onItemClick?.(d.name)}
             style={{
               width: `${(d.count / total) * 100}%`,
               background: colorOf(d.name, i),
               borderRadius: radius.control,
               minWidth: 4,
+              cursor: onItemClick ? 'pointer' : undefined,
             }}
           />
         ))}
@@ -83,7 +89,18 @@ export default function StatusBreakdown({ data, labels, colors, unit, emptyText 
 
       <Space direction="vertical" size={4} style={{ width: '100%' }}>
         {items.map((d, i) => (
-          <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div
+            key={d.name}
+            onClick={() => onItemClick?.(d.name)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              cursor: onItemClick ? 'pointer' : undefined,
+              padding: '2px 4px',
+              borderRadius: 6,
+            }}
+          >
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: colorOf(d.name, i), flexShrink: 0 }} />
             <Text style={{ fontSize: fontSize.small, flex: 1 }}>{labels[d.name] ?? d.name}</Text>
             <Text strong style={{ fontSize: fontSize.small, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(d.count)}</Text>

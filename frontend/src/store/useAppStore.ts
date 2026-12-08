@@ -18,6 +18,14 @@ export interface LetterGenState {
   selectedCompanyId: number | undefined;
   selectedEmployeeId: number | undefined;
   currentStep: number;
+  composeMode: 'ai' | 'custom';
+  language: string;
+  subject: string;
+  recipientEmail: string;
+  cc: string;
+  bcc: string;
+  bodyHtml: string;
+  activeLetterId: number | undefined;
   templateContent: string;
   systemPrompt: string;
   generatedContent: string;
@@ -26,7 +34,7 @@ export interface LetterGenState {
   previewSegments: PreviewSegment[];
   letterHistory: DevLetter[];
   historyLoading: boolean;
-  activeTab: 'generate' | 'templates' | 'profiles';
+  activeTab: 'generate' | 'drafts' | 'templates' | 'profiles';
   /** Per-employee per-step draft content: "employeeId-step" → generated content */
   employeeDrafts: Record<string, string>;
   /** Per-employee current step: employeeId → step */
@@ -154,6 +162,14 @@ const defaultLetterGen: LetterGenState = {
   selectedCompanyId: undefined,
   selectedEmployeeId: undefined,
   currentStep: 1,
+  composeMode: 'ai',
+  language: 'en',
+  subject: '',
+  recipientEmail: '',
+  cc: '',
+  bcc: '',
+  bodyHtml: '',
+  activeLetterId: undefined,
   templateContent: '',
   systemPrompt: '',
   generatedContent: '',
@@ -268,14 +284,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     return entry.data as any;
   },
 
-  // Invalidation actions
+  // Invalidation actions — also purge matching cache prefixes so newly mounted pages refetch immediately
   invalidate: (keys) =>
     set((state) => {
       const newFlags = { ...state._invalidation };
+      const newCache = { ...state._cache };
       for (const k of keys) {
         newFlags[k] = (newFlags[k] || 0) + 1;
+        for (const cacheKey of Object.keys(newCache)) {
+          if (cacheKey === k || cacheKey.startsWith(`${k}:`)) {
+            delete newCache[cacheKey];
+          }
+        }
       }
-      return { _invalidation: newFlags };
+      return { _invalidation: newFlags, _cache: newCache };
     }),
 
   getInvalidationVersion: (key) => get()._invalidation[key],

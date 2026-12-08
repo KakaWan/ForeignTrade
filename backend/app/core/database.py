@@ -3,6 +3,7 @@
 import os
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -14,6 +15,14 @@ if settings.db_engine == "postgresql":
     _engine_kwargs.update(pool_pre_ping=True, pool_size=5, max_overflow=10)
 
 engine = create_async_engine(settings.db_url, **_engine_kwargs)
+
+if settings.db_engine == "sqlite":
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
 
 async_session_factory = async_sessionmaker(
     engine,
@@ -48,7 +57,10 @@ async def init_db() -> None:
     add missing tables (and never alter existing columns).
     Falls back to create_all only if migrations directory is absent.
     """
+    import logging
+    _db_logger = logging.getLogger(__name__)
     migrations_dir = os.path.join(get_resource_dir(), 'migrations')
+    _db_logger.info("init_db: cwd=%s db_url=%s migrations_dir=%s", os.getcwd(), settings.db_url, migrations_dir)
     if os.path.isdir(migrations_dir):
         from alembic.config import Config as AlembicConfig
         from alembic import command as alembic_command
@@ -57,11 +69,13 @@ async def init_db() -> None:
         alembic_cfg.set_main_option("script_location", migrations_dir)
         alembic_cfg.set_main_option("sqlalchemy.url", settings.db_url)
 
-        # Use offline mode to avoid async event loop conflict.
-        # Offline mode generates SQL and executes it directly.
-        alembic_command.upgrade(alembic_cfg, "head")
+        try:
+            alembic_command.upgrade(alembic_cfg, "head")
+            _db_logger.info("init_db: Alembic upgrade to head succeeded")
+        except Exception as e:
+            _db_logger.error("init_db: Alembic upgrade failed: %s", e, exc_info=True)
+            raise
     else:
-        # No migrations dir — first-time setup
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 

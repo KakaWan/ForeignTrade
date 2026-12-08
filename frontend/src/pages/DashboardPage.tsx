@@ -18,8 +18,10 @@ import {
   ContactsOutlined, GiftOutlined, HistoryOutlined,
 } from '@ant-design/icons';
 import { useCachedData } from '../hooks/useCachedData';
+import { useAppStore } from '../store/useAppStore';
 import { dashboardApi } from '../api/dashboard';
 import { employeeApi } from '../api/employees';
+import { productApi } from '../api/products';
 import PageContainer, { PageHeader } from '../components/layout/PageContainer';
 import SectionCard, { EmptyState } from '../components/layout/SectionCard';
 import KpiStrip, { type KpiItem } from '../components/data/KpiStrip';
@@ -55,14 +57,19 @@ const ACTIVITY_RENDER_LIMIT = 60;
 export default function DashboardPage() {
   const navigate = useNavigate();
   const { t } = useI18n();
+  const setSelectedCountry = useAppStore((s) => s.setSelectedCountry);
+  const setCompaniesPage = useAppStore((s) => s.setCompaniesPage);
+  const setPeoplePage = useAppStore((s) => s.setPeoplePage);
+  const setLetterGen = useAppStore((s) => s.setLetterGen);
   const [selectedDate, setSelectedDate] = useState(() => dayjs().format('YYYY-MM-DD'));
   const [panelMonth, setPanelMonth] = useState(() => dayjs().format('YYYY-MM'));
+  const [refreshedAt, setRefreshedAt] = useState(() => new Date().toISOString());
 
-  const { data: summary, loading, refresh } = useCachedData<DashboardSummary>(
+  const { data: summary, loading, refresh: refreshSummary } = useCachedData<DashboardSummary>(
     'dashboard:summary:30', 'dashboard', () => dashboardApi.summary(30), 60_000,
   );
 
-  const { data: calendar, loading: calendarLoading } = useCachedData<CalendarMonth>(
+  const { data: calendar, loading: calendarLoading, refresh: refreshCalendar } = useCachedData<CalendarMonth>(
     `dashboard:calendar:${panelMonth}`, 'dashboard',
     () => {
       const [y, m] = panelMonth.split('-').map(Number);
@@ -71,17 +78,89 @@ export default function DashboardPage() {
     60_000, [panelMonth],
   );
 
-  const { data: day, loading: dayLoading } = useCachedData<DayActivity>(
+  const { data: day, loading: dayLoading, refresh: refreshDay } = useCachedData<DayActivity>(
     `dashboard:day:${selectedDate}`, 'dashboard',
     () => dashboardApi.day(selectedDate),
     60_000, [selectedDate],
   );
 
-  const { data: birthdays } = useCachedData<UpcomingBirthday[]>(
+  const { data: birthdays, refresh: refreshBirthdays } = useCachedData<UpcomingBirthday[]>(
     'dashboard:birthdays', 'dashboard',
     () => employeeApi.upcomingBirthdays(30).catch(() => []),
     300_000,
   );
+
+  const handleRefreshAll = () => {
+    refreshSummary();
+    refreshCalendar();
+    refreshDay();
+    refreshBirthdays();
+    setRefreshedAt(new Date().toISOString());
+  };
+
+  const handleCountryClick = (countryName: string) => {
+    setSelectedCountry(countryName);
+    setCompaniesPage({ currentPage: 1, searchText: '', productFilter: [] });
+    navigate('/companies');
+  };
+
+  const handleProductClick = async (productName: string) => {
+    try {
+      const list = await productApi.list();
+      const matched = list.find((p) => p.name === productName || p.name_en === productName);
+      if (matched) {
+        setSelectedCountry(null);
+        setCompaniesPage({ currentPage: 1, searchText: '', productFilter: [matched.id] });
+        navigate('/companies');
+        return;
+      }
+    } catch { /* fallback to search */ }
+    setCompaniesPage({ currentPage: 1, searchText: productName });
+    navigate('/companies');
+  };
+
+  const handleContactStatusClick = (statusKey: string) => {
+    setPeoplePage({ contactStatusFilter: statusKey, currentPage: 1 });
+    navigate('/people');
+  };
+
+  const handleActivityClick = (item: ActivityItem) => {
+    if (item.type === 'company') {
+      setCompaniesPage({ searchText: item.title, currentPage: 1 });
+      navigate('/companies');
+    } else if (item.type === 'employee') {
+      setPeoplePage({ searchText: item.title, currentPage: 1 });
+      navigate('/people');
+    } else if (item.type === 'email') {
+      setPeoplePage({ searchText: item.title, currentPage: 1 });
+      navigate('/people');
+    } else if (item.type === 'letter') {
+      navigate('/letter-generator');
+    } else if (item.type === 'follow_up') {
+      navigate('/follow-ups');
+    }
+  };
+
+  const handleBirthdayGreet = async (b: UpcomingBirthday) => {
+    try {
+      const emp = await employeeApi.get(b.id);
+      const firstName = emp.first_name || emp.full_name.split(' ')[0] || emp.full_name;
+      setLetterGen({
+        activeTab: 'generate',
+        composeMode: 'custom',
+        selectedCompanyId: emp.company_id || undefined,
+        selectedEmployeeId: emp.id,
+        subject: `Happy Birthday, ${firstName}!`,
+        generatedContent: `Hi ${firstName},\n\nWishing you a very happy birthday and a wonderful year ahead!\n\nHope everything is going great with you and your team at ${emp.company_name || 'your company'}.\n\nBest regards,`,
+        bodyHtml: '',
+        activeLetterId: undefined,
+      });
+      navigate('/letter-generator');
+    } catch {
+      setPeoplePage({ searchText: b.full_name, currentPage: 1 });
+      navigate('/people');
+    }
+  };
 
   const kpi = summary?.kpi;
   const todayTotal = kpi
@@ -141,7 +220,15 @@ export default function DashboardPage() {
       title: t('姓名'), dataIndex: 'full_name',
       render: (v: string, r) => (
         <Space size={6}>
-          <Text strong style={{ fontSize: fontSize.body }}>{v}</Text>
+          <a
+            style={{ fontSize: fontSize.body, fontWeight: 600 }}
+            onClick={() => {
+              setPeoplePage({ searchText: v, currentPage: 1 });
+              navigate('/people');
+            }}
+          >
+            {v}
+          </a>
           {r.position && <Text type="secondary" style={{ fontSize: fontSize.caption }}>{r.position}</Text>}
         </Space>
       ),
@@ -157,7 +244,15 @@ export default function DashboardPage() {
         </Tag>
       ),
     },
-  ], [t]);
+    {
+      title: t('操作'), key: 'action', width: 100, align: 'right',
+      render: (_: unknown, r: UpcomingBirthday) => (
+        <Button size="small" type="link" icon={<SendOutlined />} onClick={() => handleBirthdayGreet(r)} style={{ padding: 0, fontSize: 12 }}>
+          {t('写祝福')}
+        </Button>
+      ),
+    },
+  ], [t, navigate, setPeoplePage]);
 
   const items = day?.items ?? [];
   const shown = items.slice(0, ACTIVITY_RENDER_LIMIT);
@@ -176,9 +271,9 @@ export default function DashboardPage() {
       <PageHeader
         title={t('数据概览')}
         icon={<ThunderboltOutlined style={{ color: colors.primary }} />}
-        subtitle={kpi ? t('统计截至 {time}', { time: formatTime(new Date().toISOString()) }) : undefined}
+        subtitle={kpi ? t('统计截至 {time}', { time: formatTime(refreshedAt) }) : undefined}
         actions={
-          <Button icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
+          <Button icon={<ReloadOutlined />} onClick={handleRefreshAll} loading={loading}>
             {t('刷新')}
           </Button>
         }
@@ -246,9 +341,12 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={`${item.type}-${item.entity_id}-${i}`}
+                    onClick={() => handleActivityClick(item)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: spacing.sm,
-                      padding: '6px 0', borderBottom: i === shown.length - 1 ? undefined : `1px solid ${colors.hairline}`,
+                      padding: '6px 4px', borderBottom: i === shown.length - 1 ? undefined : `1px solid ${colors.hairline}`,
+                      cursor: 'pointer',
+                      borderRadius: 6,
                     }}
                   >
                     <span style={{ color: meta.color, fontSize: 14, width: 16, textAlign: 'center' }}>{meta.icon}</span>
@@ -286,22 +384,23 @@ export default function DashboardPage() {
         <Col xs={24} md={12} xl={8}>
           <ChartCard
             title={t('客户国家 Top 8')}
+            subtitle={t('点击条形可筛选该国家企业')}
             icon={<GlobalOutlined />}
             rows={summary?.countries}
             columns={rankColumns}
             emptyText={t('还没有登记国家的企业')}
-            chart={<RankBarChart data={summary?.countries ?? []} />}
+            chart={<RankBarChart data={summary?.countries ?? []} onItemClick={handleCountryClick} />}
           />
         </Col>
         <Col xs={24} md={12} xl={8}>
           <ChartCard
             title={t('客户主营产品/业务 Top 8')}
-            subtitle={t('按已登记的企业数排序')}
+            subtitle={t('点击条形可筛选该业务企业')}
             icon={<TagsOutlined />}
             rows={summary?.products}
             columns={rankColumns}
             emptyText={t('还没有企业登记主营产品/业务，可在企业信息里逐家填写')}
-            chart={<RankBarChart data={summary?.products ?? []} />}
+            chart={<RankBarChart data={summary?.products ?? []} onItemClick={handleProductClick} />}
           />
         </Col>
         <Col xs={24} md={12} xl={8}>
@@ -345,7 +444,7 @@ export default function DashboardPage() {
       {/* ── 状态分布（只有真的分流了才会成图）── */}
       <Row gutter={[spacing.lg, spacing.lg]}>
         <Col xs={24} md={12}>
-          <SectionCard title={t('员工联系状态')} subtitle={t('联系推进的分布')} icon={<ContactsOutlined />}>
+          <SectionCard title={t('员工联系状态')} subtitle={t('点击状态可筛选对应联系人')} icon={<ContactsOutlined />}>
             <StatusBreakdown
               data={summary?.contact_status ?? []}
               unit={t('名员工')}
@@ -353,6 +452,7 @@ export default function DashboardPage() {
                 Object.entries(CONTACT_STATUS_CONFIG).map(([k, v]) => [k, t(v.label)]),
               )}
               emptyText={t('暂无员工数据')}
+              onItemClick={handleContactStatusClick}
             />
           </SectionCard>
         </Col>

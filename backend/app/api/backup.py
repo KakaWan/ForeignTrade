@@ -1,5 +1,6 @@
 """Backup API endpoints."""
 
+import io
 import logging
 import os
 import zipfile
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 
 from app.services.backup import (
     perform_backup, cleanup_old_backups, get_backup_list,
-    restore_backup, delete_backup, _backup_dir,
+    restore_backup, delete_backup, _backup_dir, _safe_backup_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,8 @@ async def restore_from_backup(body: RestoreRequest):
     try:
         await restore_backup(body.filename)
         return {"success": True, "message": f"已从 {body.filename} 恢复"}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="备份文件不存在")
     except Exception as e:
@@ -56,14 +59,13 @@ async def restore_from_backup(body: RestoreRequest):
 @router.get("/download/{filename}")
 async def download_backup(filename: str):
     """Download a backup file."""
-    backup_dir = _backup_dir()
-    filepath = (backup_dir / filename).resolve()
-    # Security: ensure the path is within backup_dir
-    if not str(filepath).startswith(str(backup_dir.resolve())):
-        raise HTTPException(status_code=400, detail="非法文件路径")
+    try:
+        filepath = _safe_backup_path(filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not filepath.exists():
         raise HTTPException(status_code=404, detail="备份文件不存在")
-    return FileResponse(str(filepath), filename=filename, media_type="application/octet-stream")
+    return FileResponse(str(filepath), filename=filepath.name, media_type="application/octet-stream")
 
 
 @router.post("/upload")
@@ -83,25 +85,18 @@ async def upload_backup(file: UploadFile = File(...)):
     # If it's a raw .db file, wrap it into a .zip for consistency
     content = await file.read()
     if safe_name.endswith(".db"):
-        zip_name = safe_name.replace(".db", ".zip")
+        zip_name = safe_name[:-3] + ".zip"
         dest = backup_dir / zip_name
         with zipfile.ZipFile(str(dest), "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("foreigntrade.db", content)
         safe_name = zip_name
     else:
-        # Validate it's a real zip with expected contents
+        # Validate it's a real zip with expected contents in memory (no shared temp file race)
         try:
-            with zipfile.ZipFile(os.path.join(str(backup_dir), "_upload_check.zip"), "w") as _:
-                pass  # just to create a temp path
-            import tempfile
-            tmp = backup_dir / "_upload_check.zip"
-            tmp.write_bytes(content)
-            with zipfile.ZipFile(str(tmp), "r") as zf:
+            with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
                 names = zf.namelist()
                 if "foreigntrade.db" not in names:
-                    tmp.unlink(missing_ok=True)
                     raise HTTPException(status_code=400, detail="ZIP 中缺少 foreigntrade.db")
-            tmp.unlink(missing_ok=True)
         except HTTPException:
             raise
         except Exception as e:
@@ -120,6 +115,8 @@ async def delete_backup_file(filename: str):
     try:
         delete_backup(filename)
         return {"success": True}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="备份文件不存在")
     except Exception as e:

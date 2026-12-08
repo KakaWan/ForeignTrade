@@ -15,6 +15,7 @@ export interface SenderProfileCreate {
   phone?: string;
   email?: string;
   address?: string;
+  signature?: string;
   is_default?: boolean;
 }
 

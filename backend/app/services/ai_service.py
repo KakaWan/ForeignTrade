@@ -244,7 +244,7 @@ def render_preview(text: str, data_map: dict[str, str]) -> list[dict]:
     # Split by {AI:...} markers
     segments = []
     last_end = 0
-    for m in re.finditer(r"\{AI:(.*?)\}", filled):
+    for m in re.finditer(r"\{AI:(.*?)\}", filled, flags=re.DOTALL):
         # Text before this AI marker
         if m.start() > last_end:
             segments.append({"type": "text", "content": filled[last_end:m.start()]})
@@ -322,8 +322,8 @@ async def generate_letter_from_template(
     if remaining_data:
         logger.warning(f"Unreplaced data wildcards: {remaining_data}")
 
-    # Phase 2: Extract AI sections
-    ai_sections = list(re.finditer(r"\{AI:(.*?)\}", filled))
+    # Phase 2: Extract AI sections (DOTALL so multiline instructions match)
+    ai_sections = list(re.finditer(r"\{AI:(.*?)\}", filled, flags=re.DOTALL))
     if not ai_sections:
         # No AI sections — return the data-filled template as-is
         return filled
@@ -370,8 +370,12 @@ async def generate_letter_from_template(
         f"\n\n模板：\n{template_with_slots}"
     )
 
-    # Check cache
-    cache_key = f"ai:{settings.ai_provider}:{system_prompt}:{template_with_slots}"
+    # Check cache — include active model, temperature, and all AI instructions
+    active_model = settings.anthropic_model if settings.ai_provider == "anthropic" else settings.openai_model
+    cache_key = (
+        f"ai:{settings.ai_provider}:{active_model}:{settings.ai_temperature}:"
+        f"{system_prompt}:{user_message}"
+    )
     cached = cache.get(cache_key)
     if cached:
         return cached

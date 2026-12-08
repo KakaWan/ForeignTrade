@@ -60,10 +60,10 @@ async def deduce_email_addresses(
         employee_id=body.employee_id,
     )
 
-    # Auto-verify if both deduction and verification are in auto mode
+    # Auto-verify the top candidate when verification is in auto mode
+    # (verify_email_addresses enforces single-email verification per call)
     if settings.email_verify_mode == "auto" and results:
-        email_addrs = [r["email"] for r in results]
-        verify_body = EmailVerifyRequest(emails=email_addrs)
+        verify_body = EmailVerifyRequest(emails=[results[0]["email"]])
         await verify_email_addresses(verify_body, db)
 
     return [EmailDeduceResult(**r) for r in results]
@@ -160,6 +160,14 @@ async def add_email(body: EmailCreate, db: AsyncSession = Depends(get_db)):
     )
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already exists")
+
+    # If setting this new email as primary, unset existing primary emails for this employee
+    if body.is_primary:
+        other_res = await db.execute(
+            select(Email).where(Email.employee_id == body.employee_id, Email.is_primary.is_(True))
+        )
+        for other in other_res.scalars().all():
+            other.is_primary = False
 
     email_obj = Email(
         employee_id=body.employee_id,

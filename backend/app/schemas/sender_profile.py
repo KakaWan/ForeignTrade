@@ -18,6 +18,7 @@ class SenderProfileCreate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
+    signature: Optional[str] = None
     is_default: bool = False
 
 
@@ -33,6 +34,7 @@ class SenderProfileUpdate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
+    signature: Optional[str] = None
     is_default: Optional[bool] = None
 
 
@@ -49,6 +51,7 @@ class SenderProfileRead(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
+    signature: Optional[str] = None
     is_default: bool = False
     created_at: datetime
     updated_at: datetime

@@ -121,9 +121,10 @@ def _check_spam_trap(email_addr: str) -> Optional[str]:
     # Skip common legitimate prefixes like "info", "contact", "sales", "support"
     _LEGITIMATE_PREFIXES = {"info", "contact", "sales", "support", "service", "help", "office", "hello", "inquiry", "enquiry"}
     if local_lower not in _LEGITIMATE_PREFIXES:
+        local_tokens = set(re.split(r"[._\-+]+", local_lower))
         for keyword in _SPAM_TRAP_LOCAL_KEYWORDS:
-            if keyword in local_lower:
-                return f"Local part contains '{keyword}' — possible spam trap"
+            if local_lower == keyword or keyword in local_tokens:
+                return f"Local part matches '{keyword}' — possible spam trap"
 
     return None
 

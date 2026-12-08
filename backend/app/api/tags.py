@@ -180,26 +180,6 @@ async def create_follow_up(body: FollowUpCreate, db: AsyncSession = Depends(get_
     return FollowUpRead.model_validate(fu)
 
 
-@router.put("/follow-ups/{follow_up_id}", response_model=FollowUpRead)
-async def update_follow_up(follow_up_id: int, body: FollowUpUpdate, db: AsyncSession = Depends(get_db)):
-    fu = await db.get(FollowUp, follow_up_id)
-    if not fu:
-        raise HTTPException(status_code=404, detail="Follow-up not found")
-    for field, value in body.model_dump(exclude_unset=True).items():
-        setattr(fu, field, value)
-    await db.flush()
-    await db.refresh(fu)
-    return FollowUpRead.model_validate(fu)
-
-
-@router.delete("/follow-ups/{follow_up_id}", status_code=204)
-async def delete_follow_up(follow_up_id: int, db: AsyncSession = Depends(get_db)):
-    fu = await db.get(FollowUp, follow_up_id)
-    if not fu:
-        raise HTTPException(status_code=404, detail="Follow-up not found")
-    await db.delete(fu)
-
-
 @router.put("/follow-ups/batch", status_code=200)
 async def batch_update_follow_ups(
     body: dict,
@@ -231,6 +211,26 @@ async def batch_delete_follow_ups(
         delete(FollowUp).where(FollowUp.id.in_(ids))
     )
     return {"success": True, "deleted": result.rowcount}
+
+
+@router.put("/follow-ups/{follow_up_id}", response_model=FollowUpRead)
+async def update_follow_up(follow_up_id: int, body: FollowUpUpdate, db: AsyncSession = Depends(get_db)):
+    fu = await db.get(FollowUp, follow_up_id)
+    if not fu:
+        raise HTTPException(status_code=404, detail="Follow-up not found")
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(fu, field, value)
+    await db.flush()
+    await db.refresh(fu)
+    return FollowUpRead.model_validate(fu)
+
+
+@router.delete("/follow-ups/{follow_up_id}", status_code=204)
+async def delete_follow_up(follow_up_id: int, db: AsyncSession = Depends(get_db)):
+    fu = await db.get(FollowUp, follow_up_id)
+    if not fu:
+        raise HTTPException(status_code=404, detail="Follow-up not found")
+    await db.delete(fu)
 
 
 # ── Email Patterns ────────────────────────────────────

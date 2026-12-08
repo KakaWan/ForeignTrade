@@ -112,14 +112,23 @@ async def list_companies(
         conditions.append(Company.is_favorite == is_favorite)
     if status:
         conditions.append(Company.status == status)
-    if search:
-        search_cond = (
-            (Company.name.ilike(f"%{search}%")) |
-            (Company.website.ilike(f"%{search}%")) |
-            (Company.industry.ilike(f"%{search}%")) |
-            (Company.open_email.ilike(f"%{search}%"))
-        )
-        conditions.append(search_cond)
+    if search and search.strip():
+        tokens = [t for t in search.strip().split() if t][:5]
+        for token in tokens:
+            like = f"%{token}%"
+            conditions.append(
+                (Company.name.ilike(like)) |
+                (Company.website.ilike(like)) |
+                (Company.domain.ilike(like)) |
+                (Company.industry.ilike(like)) |
+                (Company.country.ilike(like)) |
+                (Company.countries.ilike(like)) |
+                (Company.region.ilike(like)) |
+                (Company.open_email.ilike(like)) |
+                (Company.phone.ilike(like)) |
+                (Company.whatsapp.ilike(like)) |
+                (Company.notes.ilike(like))
+            )
 
     # Count — lightweight, no joins
     count_q = select(func.count(Company.id))
