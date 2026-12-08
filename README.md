@@ -23,18 +23,18 @@ ForeignTrade is a local-first customer development workspace for foreign trade. 
 
 It is designed for individual salespeople, SOHOs, and small teams. The current version is `0.1.0` and is still under active development; APIs and data structures may change.
 
-> **Scope**: no customer-data scraping or crawling, and no automatic mass email sending. Email verification is heuristic, not deterministic.
+> **Scope**: no customer-data scraping or crawling, and no unrestricted bulk spam blasting. Built-in sending quotas and deliverability checks protect your mailbox reputation. Email verification is heuristic, not deterministic.
 
 ## Features
 
-- **Companies and contacts** — companies, contacts, multiple countries, multiple business lines, favorites, search/filter, bulk actions, and duplicate detection.
-- **Email deduction** — generate candidate emails from a name and company domain; three built-in pattern groups (conservative, standard, comprehensive), custom patterns, and AI-generated patterns.
-- **Email verification** — DNS (MX/SPF/DKIM) and SMTP RCPT multi-signal checks; results are `valid`, `likely_valid`, or `unknown`; rate limiting and spam-trap detection.
-- **AI outreach** — six-step sequence templates, `{Field}` data wildcards, `{AI:instruction}` sections, live preview, and multilingual output (independent of the UI language).
-- **Excel import/export** — standard company/contact templates and the custom “Foreign Trade Company” template; the custom template parses public emails and contacts and merges duplicate companies by field.
-- **Follow-ups and dashboard** — reminders, status management, KPIs, activity calendar, trends, country/business-line distributions, and upcoming birthdays.
+- **Companies and contacts** — companies, contacts, multiple countries, multiple business lines, favorites, multi-keyword search, server-side sorting, bulk actions, duplicate detection, and company ↔ contact cross-linking.
+- **Email deduction and verification** — generate candidate emails from a name and company domain (conservative, standard, comprehensive, custom, and AI-generated patterns); manual add/primary/delete and single-email online verification (DNS MX/SPF/DKIM + SMTP RCPT, rate limiting, and spam-trap detection) directly in the contact drawer.
+- **Professional email composer and AI outreach** — dual **AI six-step sequence** and **Custom compose** modes; email-client-consistent formatting (desktop/mobile preview, `multipart/alternative` plain text + clean HTML), instant wildcard preview and pre-send auto-substitution, custom email signature editor, professional template editor with save-as-template, dedicated **Drafts** tab, and multilingual output (independent of UI language).
+- **Compliant SMTP sending and anti-spam guardrails** — direct SMTP sending (with Gmail / Outlook / enterprise mail presets, connection test, and self-test preview); DB-backed daily/hourly limits, minimum send interval, per-recipient cooldown, pre-send deliverability & spam-risk scoring, sender domain MX/SPF/DMARC DNS check, and optional CAN-SPAM/GDPR opt-out footer; plus one-click “Copy & Mark Sent” for manual sending.
+- **Excel import/export** — standard company/contact templates and the custom “Foreign Trade Company” template; merges duplicate companies by field with per-row savepoint isolation.
+- **Follow-ups and interactive dashboard** — one-click post-send follow-up creation by sequence cadence, linked company/contact records, status filters, and batch actions; clickable dashboard drill-downs across countries, business lines, contact status, daily activity, and upcoming birthdays (with one-click birthday greeting).
 - **Chinese/English UI** — a top-right dropdown switches between 中文 and English; the choice is stored locally, and the language-pack structure is extensible.
-- **Local-first** — SQLite storage; the database and settings can be backed up, restored, uploaded, and downloaded as a zip.
+- **Local-first** — SQLite (WAL + foreign keys enabled); the database and settings can be backed up, restored, uploaded, and downloaded as a zip.
 
 ## Screenshots
 
@@ -95,7 +95,7 @@ start.bat
 
 Open <http://localhost:5173>. On first start, the backend runs database migrations and seeds the default email patterns, six outreach templates, and product catalog.
 
-> `start.bat` / `stop.bat` terminate all local Python/Node processes. Save your work before running them.
+> `start.bat` / `stop.bat` only terminate ForeignTrade's own process trees (ports `8000` / `5173` and workspace processes) without affecting unrelated Python/Node apps.
 
 ### Manual start
 
@@ -142,6 +142,10 @@ You can also copy `backend/.env.example` to `backend/.env`. Priority: built-in d
 | `EMAIL_DEDUCE_MODE` | `disabled` | `disabled` / `manual` / `auto` |
 | `EMAIL_VERIFY_MODE` | `manual` | `disabled` / `manual` / `auto` |
 | `EMAIL_VERIFY_RATE_LIMIT` | `5` | Maximum email verifications per minute |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | empty / `587` | SMTP server and app password (presets & connection test available in Settings) |
+| `SMTP_DAILY_LIMIT` / `SMTP_HOURLY_LIMIT` | `30` / `10` | 24-hour and hourly SMTP sending caps (reputation protection) |
+| `SMTP_MIN_INTERVAL_SECONDS` / `SMTP_RECIPIENT_COOLDOWN_HOURS` | `90` / `24` | Minimum gap between sends (sec) and per-recipient cooldown (hours) |
+| `SMTP_APPEND_OPT_OUT` | `true` | Append a polite B2B opt-out footer by default |
 | `CORS_ORIGINS` | `["http://localhost:3000", "http://localhost:5173"]` | Allowed frontend origins (JSON array) |
 | `BACKUP_ENABLED` | `false` | Enable scheduled backups |
 
@@ -193,22 +197,21 @@ ForeignTrade/
 
 ## Roadmap
 
-- [x] Company/contact management and Excel import/export
-- [x] Email deduction and heuristic verification
-- [x] Six-step AI outreach and template management
-- [x] Follow-up reminders, dashboard, and backups
+- [x] Company/contact management, multi-keyword search, sorting, and Excel import/export
+- [x] Email deduction and standalone manual verification/management UI
+- [x] Professional email composer (AI 6-step + custom), signature editor, templates, and drafts
+- [x] Compliant SMTP sending, pre-send deliverability check, and SPF/DMARC DNS check
+- [x] Follow-up workflow, interactive dashboard drill-downs, and backups
 - [x] Chinese/English UI and extensible language packs
-- [ ] SMTP sending
-- [ ] Standalone manual email-verification UI
 - [ ] More UI languages (Japanese, German, etc.)
 - [ ] Bilingual backend error messages
 - [ ] More automated tests and CI
 
 ## Notes
 
-- **Single-user, local, no authentication**: do not expose the app directly to the public internet.
+- **Single-user, local, no authentication**: binds to `127.0.0.1` by default; do not expose the app directly to the public internet.
 - **Email verification is heuristic**: catch-all domains, greylisting, port 25 blocks, and other factors can affect results; it cannot guarantee 100% accuracy.
-- **No email sending in this version**: SMTP settings are reserved for a future release; copy generated outreach manually.
+- **SMTP deliverability**: use provider app passwords/auth codes, verify your domain's SPF/DMARC records in **Settings → SMTP**, and warm up new mailboxes gradually (15–30 emails/day).
 - **PostgreSQL**: the configuration branch exists, but `asyncpg` is not included in the dependencies; install it yourself if needed.
 - **Data compliance**: ensure your lead sources are lawful and comply with privacy and anti-spam rules (GDPR, CAN-SPAM, etc.).
 
@@ -228,7 +231,7 @@ cd frontend
 npm run build
 ```
 
-> API tests use the database configured by the app. Run `alembic upgrade head` first and avoid running them against production data.
+> Backend tests run against an isolated in-memory SQLite database and will not touch production data.
 
 ## Build a Windows Executable
 
@@ -238,9 +241,9 @@ Requires Node.js and an existing `backend/venv`; PyInstaller is installed automa
 build.bat
 ```
 
-The output is in `dist/ForeignTrade/`. Double-click `run.bat`, then open <http://localhost:8000> (the backend serves the frontend).
+The output is in `dist/ForeignTrade/`. Double-click `run.bat`, then open <http://127.0.0.1:8000> (the backend serves the frontend).
 
-> `build.bat` copies the current `backend/config.json` to `dist/ForeignTrade/config.json.example`. If it contains real API keys, clean it before distributing.
+> `build.bat` generates a sanitized `dist/ForeignTrade/config.json.example` with empty secret fields — live `config.json` and `.env` are never copied into the distribution.
 
 ## Contributing
 
