@@ -10,7 +10,7 @@ Wildcard system — TWO phases:
     AI fills each slot, and the result is assembled.
 
 Available data wildcards:
-  Employee: {FirstName} {LastName} {FullName} {Position} {Department}
+  Employee: {FirstName} {LastName} {FullName} {Position}
             {Phone} {PersonalEmail} {WhatsApp} {LinkedIn}
   Company:  {CompanyName} {CompanyWebsite} {CompanyIndustry} {CompanyCountry}
             {CompanyRegion} {CompanyOpenEmail} {CompanyPhone} {CompanyDomain}
@@ -182,7 +182,6 @@ def build_data_map(
             "LastName": parts[-1] if len(parts) > 1 else (parts[0] if parts else ""),
             "FullName": employee.get("full_name", ""),
             "Position": employee.get("position") or "",
-            "Department": employee.get("department") or "",
             "Phone": employee.get("phone") or "",
             "PersonalEmail": employee.get("personal_email") or "",
             "WhatsApp": employee.get("whatsapp") or "",

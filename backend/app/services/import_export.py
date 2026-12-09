@@ -36,8 +36,8 @@ COMPANY_TEMPLATE_COLUMNS = [
 ]
 
 EMPLOYEE_TEMPLATE_COLUMNS = [
-    "公司名称*", "姓名*", "名(First)", "姓(Last)", "职位", "部门",
-    "资历级别", "电话", "LinkedIn", "备注", "生日",
+    "公司名称*", "姓名*", "名(First)", "姓(Last)", "职位",
+    "电话", "LinkedIn", "备注", "生日",
 ]
 
 EMAIL_TEMPLATE_COLUMNS = [
@@ -247,16 +247,14 @@ async def import_employees_from_excel(
             first_name = str(row[2]).strip() if len(row) > 2 and row[2] else None
             last_name = str(row[3]).strip() if len(row) > 3 and row[3] else None
             position = str(row[4]).strip() if len(row) > 4 and row[4] else None
-            department = str(row[5]).strip() if len(row) > 5 and row[5] else None
-            seniority = str(row[6]).strip() if len(row) > 6 and row[6] else None
-            phone = str(row[7]).strip() if len(row) > 7 and row[7] else None
-            linkedin = str(row[8]).strip() if len(row) > 8 and row[8] else None
-            notes = str(row[9]).strip() if len(row) > 9 and row[9] else None
+            phone = str(row[5]).strip() if len(row) > 5 and row[5] else None
+            linkedin = str(row[6]).strip() if len(row) > 6 and row[6] else None
+            notes = str(row[7]).strip() if len(row) > 7 and row[7] else None
             birthday = None
-            if len(row) > 10 and row[10]:
+            if len(row) > 8 and row[8]:
                 try:
                     from datetime import date as date_type
-                    bd_val = row[10]
+                    bd_val = row[8]
                     if isinstance(bd_val, date_type):
                         birthday = bd_val
                     else:
@@ -293,8 +291,6 @@ async def import_employees_from_excel(
                 last_name=last_name,
                 full_name=full_name,
                 position=position,
-                department=department,
-                seniority=seniority,
                 phone=phone,
                 linkedin=linkedin,
                 notes=notes,
@@ -376,12 +372,10 @@ async def export_companies_to_excel(
             ws_emp.cell(row=emp_row, column=3, value=emp.first_name)
             ws_emp.cell(row=emp_row, column=4, value=emp.last_name)
             ws_emp.cell(row=emp_row, column=5, value=emp.position)
-            ws_emp.cell(row=emp_row, column=6, value=emp.department)
-            ws_emp.cell(row=emp_row, column=7, value=emp.seniority)
-            ws_emp.cell(row=emp_row, column=8, value=emp.phone)
-            ws_emp.cell(row=emp_row, column=9, value=emp.linkedin)
-            ws_emp.cell(row=emp_row, column=10, value=emp.notes)
-            ws_emp.cell(row=emp_row, column=11, value=emp.birthday.isoformat() if emp.birthday else None)
+            ws_emp.cell(row=emp_row, column=6, value=emp.phone)
+            ws_emp.cell(row=emp_row, column=7, value=emp.linkedin)
+            ws_emp.cell(row=emp_row, column=8, value=emp.notes)
+            ws_emp.cell(row=emp_row, column=9, value=emp.birthday.isoformat() if emp.birthday else None)
             emp_row += 1
 
     buffer = io.BytesIO()

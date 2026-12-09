@@ -109,8 +109,6 @@ export interface Employee {
   last_name?: string;
   full_name: string;
   position?: string;
-  department?: string;
-  seniority?: string;
   phone?: string;
   personal_email?: string;
   whatsapp?: string;
@@ -172,8 +170,6 @@ export interface EmployeeCreate {
   last_name?: string;
   full_name: string;
   position?: string;
-  department?: string;
-  seniority?: string;
   phone?: string;
   personal_email?: string;
   whatsapp?: string;

@@ -21,8 +21,6 @@ class Employee(Base):
     last_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     position: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
-    department: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
-    seniority: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)  # junior/mid/senior/lead/manager/director/vp/cxo
     phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     personal_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     whatsapp: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)

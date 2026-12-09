@@ -41,8 +41,6 @@ def _build_employee_read(
         last_name=emp.last_name,
         full_name=emp.full_name,
         position=emp.position,
-        department=emp.department,
-        seniority=emp.seniority,
         phone=emp.phone,
         personal_email=emp.personal_email,
         whatsapp=emp.whatsapp,
@@ -209,8 +207,6 @@ async def frequent_values(
 
     return {
         "positions": await _top(Employee.position),
-        "departments": await _top(Employee.department),
-        "seniorities": await _top(Employee.seniority),
     }
 
 
@@ -222,7 +218,6 @@ async def list_employees(
     country: Optional[str] = None,
     product_ids: Optional[list[int]] = Query(None, description="按所属企业的主营产品/业务筛选，命中任意一个即算"),
     position: Optional[str] = None,
-    seniority: Optional[str] = None,
     search: Optional[str] = None,
     is_favorite: Optional[bool] = None,
     status: Optional[str] = None,
@@ -254,8 +249,6 @@ async def list_employees(
         ))
     if position:
         conditions.append(Employee.position.ilike(f"%{position}%"))
-    if seniority:
-        conditions.append(Employee.seniority == seniority)
     if is_favorite is not None:
         conditions.append(Employee.is_favorite == is_favorite)
     if status:
@@ -270,7 +263,6 @@ async def list_employees(
             conditions.append(
                 (Employee.full_name.ilike(like)) |
                 (Employee.position.ilike(like)) |
-                (Employee.department.ilike(like)) |
                 (Employee.personal_email.ilike(like)) |
                 (Employee.phone.ilike(like)) |
                 (Employee.whatsapp.ilike(like)) |
@@ -331,8 +323,6 @@ async def list_employees(
             last_name=emp.last_name,
             full_name=emp.full_name,
             position=emp.position,
-            department=emp.department,
-            seniority=emp.seniority,
             phone=emp.phone,
             personal_email=emp.personal_email,
             whatsapp=emp.whatsapp,

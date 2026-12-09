@@ -11,7 +11,6 @@ export interface EmployeeListParams {
   /** 按所属企业的主营产品/业务筛选，命中任意一个即算 */
   product_ids?: number[];
   position?: string;
-  seniority?: string;
   search?: string;
   is_favorite?: boolean;
   status?: string;

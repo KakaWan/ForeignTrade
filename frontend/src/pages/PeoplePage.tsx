@@ -316,35 +316,32 @@ export default function PeoplePage() {
   const openEditModal = async (emp: Employee) => {
     handleCompanySearch('');
     // Fetch full employee data to ensure all fields are available
+    let target = emp;
     try {
-      const full = await employeeApi.get(emp.id);
-      setEditingEmployee(full);
-      editForm.setFieldsValue({
-        company_id: full.company_id,
-        full_name: full.full_name,
-        position: full.position,
-        phone: full.phone,
-        personal_email: full.personal_email,
-        whatsapp: full.whatsapp,
-        linkedin: full.linkedin,
-        notes: full.notes,
-        birthday: full.birthday ? dayjs(full.birthday) : undefined,
-      });
+      target = await employeeApi.get(emp.id);
     } catch {
       // Fallback to list record
-      setEditingEmployee(emp);
-      editForm.setFieldsValue({
-        company_id: emp.company_id,
-        full_name: emp.full_name,
-        position: emp.position,
-        phone: emp.phone,
-        personal_email: emp.personal_email,
-        whatsapp: emp.whatsapp,
-        linkedin: emp.linkedin,
-        notes: emp.notes,
-        birthday: emp.birthday ? dayjs(emp.birthday) : undefined,
-      });
     }
+    setEditingEmployee(target);
+    // Ensure the employee's current company is present in companyOptions so Select shows its name instead of raw ID
+    if (target.company_id && target.company_name) {
+      setCompanyOptions((prev) =>
+        prev.some((o) => o.value === target.company_id)
+          ? prev
+          : [{ label: target.company_name!, value: target.company_id! }, ...prev],
+      );
+    }
+    editForm.setFieldsValue({
+      company_id: target.company_id,
+      full_name: target.full_name,
+      position: target.position,
+      phone: target.phone,
+      personal_email: target.personal_email,
+      whatsapp: target.whatsapp,
+      linkedin: target.linkedin,
+      notes: target.notes,
+      birthday: target.birthday ? dayjs(target.birthday) : undefined,
+    });
     setEditModalOpen(true);
   };
 
@@ -869,7 +866,11 @@ export default function PeoplePage() {
               placeholder="输入关键字搜索企业...（可清空）"
               filterOption={false}
               onSearch={handleCompanySearch}
-              options={companyOptions}
+              options={
+                editingEmployee?.company_id && editingEmployee?.company_name && !companyOptions.some((o) => o.value === editingEmployee.company_id)
+                  ? [{ label: editingEmployee.company_name, value: editingEmployee.company_id }, ...companyOptions]
+                  : companyOptions
+              }
               loading={companySearchLoading}
               notFoundContent={companySearchLoading ? '搜索中...' : '无匹配企业'}
             />
@@ -971,7 +972,6 @@ export default function PeoplePage() {
                 <Descriptions column={1} size="small" bordered>
                   <Descriptions.Item label={t('姓名')}>{detailEmployee.full_name}</Descriptions.Item>
                   <Descriptions.Item label={t('职位')}>{detailEmployee.position || '-'}</Descriptions.Item>
-                  <Descriptions.Item label={t('部门')}>{detailEmployee.department || '-'}</Descriptions.Item>
                   <Descriptions.Item label={t('企业')}>
                     {!detailEmployee.company_id && detailEmployee.former_company_name ? (
                       <Space size={4}>

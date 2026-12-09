@@ -52,7 +52,7 @@ const WILDCARD_FIELDS = [
   { category: '客户员工', fields: [
     { key: 'FirstName', desc: '名' }, { key: 'LastName', desc: '姓' },
     { key: 'FullName', desc: '全名' }, { key: 'Position', desc: '职位' },
-    { key: 'Department', desc: '部门' }, { key: 'Phone', desc: '电话' },
+    { key: 'Phone', desc: '电话' },
     { key: 'PersonalEmail', desc: '个人邮箱' }, { key: 'WhatsApp', desc: 'WhatsApp' },
     { key: 'LinkedIn', desc: 'LinkedIn' },
   ]},

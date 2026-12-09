@@ -12,8 +12,6 @@ class EmployeeCreate(BaseModel):
     last_name: Optional[str] = None
     full_name: str = Field(..., max_length=255)
     position: Optional[str] = None
-    department: Optional[str] = None
-    seniority: Optional[str] = None
     phone: Optional[str] = None
     personal_email: Optional[str] = None
     whatsapp: Optional[str] = None
@@ -29,8 +27,6 @@ class EmployeeUpdate(BaseModel):
     full_name: Optional[str] = None
     company_id: Optional[int] = None
     position: Optional[str] = None
-    department: Optional[str] = None
-    seniority: Optional[str] = None
     phone: Optional[str] = None
     personal_email: Optional[str] = None
     whatsapp: Optional[str] = None
@@ -65,8 +61,6 @@ class EmployeeRead(BaseModel):
     last_name: Optional[str] = None
     full_name: str
     position: Optional[str] = None
-    department: Optional[str] = None
-    seniority: Optional[str] = None
     phone: Optional[str] = None
     personal_email: Optional[str] = None
     whatsapp: Optional[str] = None

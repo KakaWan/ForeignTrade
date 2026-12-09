@@ -20,7 +20,6 @@ export const WILDCARD_GROUPS: WildcardGroup[] = [
       { key: 'LastName', label: '姓 ({LastName})' },
       { key: 'FullName', label: '全名 ({FullName})' },
       { key: 'Position', label: '职位 ({Position})' },
-      { key: 'Department', label: '部门 ({Department})' },
       { key: 'Phone', label: '电话 ({Phone})' },
       { key: 'PersonalEmail', label: '个人邮箱 ({PersonalEmail})' },
       { key: 'WhatsApp', label: 'WhatsApp ({WhatsApp})' },
@@ -72,7 +71,6 @@ export function buildWildcardMap(
     map.LastName = employee.last_name || (parts.length > 1 ? parts[parts.length - 1] : parts[0] || '');
     map.FullName = employee.full_name || '';
     map.Position = employee.position || '';
-    map.Department = employee.department || '';
     map.Phone = employee.phone || '';
     map.PersonalEmail = employee.personal_email || '';
     map.WhatsApp = employee.whatsapp || '';

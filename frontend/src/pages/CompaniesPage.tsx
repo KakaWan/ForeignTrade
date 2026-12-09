@@ -16,7 +16,7 @@ import {
   MoreOutlined, BankOutlined, TeamOutlined, UserAddOutlined,
   DownloadOutlined, UploadOutlined, ExportOutlined, ReloadOutlined,
   ThunderboltOutlined, InfoCircleOutlined, UpOutlined, TagsOutlined,
-  MinusCircleOutlined, SendOutlined, CalendarOutlined,
+  MinusCircleOutlined, SendOutlined, CalendarOutlined, EditOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import QuickFollowUpModal from '../components/QuickFollowUpModal';
@@ -172,6 +172,61 @@ export default function CompaniesPage() {
   } | null>(null);
   const [sortBy, setSortBy] = useState<string>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  // Edit employee inside company drawer
+  const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
+  const [editEmpModalOpen, setEditEmpModalOpen] = useState(false);
+  const [editEmpSaving, setEditEmpSaving] = useState(false);
+  const [editEmpForm] = Form.useForm();
+
+  const openEditEmployee = async (emp: Employee) => {
+    let target = emp;
+    try {
+      target = await employeeApi.get(emp.id);
+    } catch { /* fallback */ }
+    setEditingEmp(target);
+    editEmpForm.setFieldsValue({
+      full_name: target.full_name,
+      position: target.position,
+      phone: target.phone,
+      whatsapp: target.whatsapp,
+      personal_email: target.personal_email,
+      linkedin: target.linkedin,
+      notes: target.notes,
+      birthday: target.birthday ? dayjs(target.birthday) : undefined,
+    });
+    setEditEmpModalOpen(true);
+  };
+
+  const handleSaveEditEmployee = async () => {
+    if (!editingEmp) return;
+    try {
+      const values = await editEmpForm.validateFields();
+      setEditEmpSaving(true);
+      await employeeApi.update(editingEmp.id, {
+        full_name: values.full_name,
+        position: values.position || null,
+        phone: values.phone || null,
+        whatsapp: values.whatsapp || null,
+        personal_email: values.personal_email || null,
+        linkedin: values.linkedin || null,
+        notes: values.notes || null,
+        birthday: values.birthday ? values.birthday.format('YYYY-MM-DD') : null,
+      } as Partial<Employee>);
+      message.success(t('员工信息已更新'));
+      setEditEmpModalOpen(false);
+      setEditingEmp(null);
+      if (detailCompany) {
+        const data = await employeeApi.list({ company_id: detailCompany.id, page_size: 100 });
+        setDetailEmployees(data.items);
+      }
+      invalidate(['employees', 'companies', 'dashboard']);
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      message.error(t('保存员工信息失败'));
+    } finally {
+      setEditEmpSaving(false);
+    }
+  };
 
   const openWriteEmail = (comp: Company, emp?: Employee) => {
     setLetterGen({
@@ -1085,10 +1140,12 @@ export default function CompaniesPage() {
                     employees={detailEmployees} onCopy={handleCopy}
                     emailCopyFormat={emailCopyFormat} companyName={detailCompany?.name}
                     deduceTemplateGroup={deduceTemplateGroup}
+                    onEditEmployee={openEditEmployee}
+                    onWriteEmail={(emp) => detailCompany && openWriteEmail(detailCompany, emp)}
                     onRefresh={async () => {
                       const data = await employeeApi.list({ company_id: detailCompany!.id, page_size: 100 });
                       setDetailEmployees(data.items);
-                      invalidate(['dashboard']);
+                      invalidate(['dashboard', 'employees']);
                     }}
                   />
                 </Space>
@@ -1106,6 +1163,45 @@ export default function CompaniesPage() {
         employeeId={followUpTarget?.employeeId}
         employeeName={followUpTarget?.employeeName}
       />
+
+      {/* Edit employee modal inside Company drawer (aligned with PeoplePage edit fields) */}
+      <Modal
+        title={<Space><EditOutlined style={{ color: '#4f46e5' }} /> {t('编辑员工')}</Space>}
+        open={editEmpModalOpen}
+        onOk={handleSaveEditEmployee}
+        onCancel={() => { setEditEmpModalOpen(false); setEditingEmp(null); editEmpForm.resetFields(); }}
+        confirmLoading={editEmpSaving}
+        okText={t('保存')}
+        width={520}
+        destroyOnClose
+      >
+        <Form form={editEmpForm} layout="vertical" size="middle">
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item label={t('姓名')} name="full_name" rules={[{ required: true, message: t('请输入员工姓名') }]}>
+                <Input placeholder="Alex Demo" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item label={t('职位')} name="position">
+                <AutoComplete
+                  options={frequentPositions.map((v) => ({ value: v }))}
+                  placeholder="CTO"
+                  filterOption={(input, option) => (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={8}><Form.Item label={t('电话')} name="phone"><Input placeholder="+49 123 456789" /></Form.Item></Col>
+            <Col span={8}><Form.Item label="WhatsApp" name="whatsapp"><Input placeholder="+49 987 654321" /></Form.Item></Col>
+            <Col span={8}><Form.Item label={t('生日')} name="birthday"><DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" /></Form.Item></Col>
+          </Row>
+          <Form.Item label={t('个人邮箱')} name="personal_email"><Input placeholder="alex@example.com" /></Form.Item>
+          <Form.Item label="LinkedIn" name="linkedin"><Input placeholder="https://linkedin.com/in/xxx" /></Form.Item>
+          <Form.Item label={t('备注')} name="notes"><Input.TextArea rows={2} placeholder={t('个人备注...')} /></Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 }
@@ -1210,10 +1306,12 @@ function CompanyFormFields({ countries, industries, products, onManageProducts }
 }
 
 /** Employee list with expandable dev letter history. */
-function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyName, onRefresh, deduceTemplateGroup }: {
+function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyName, onRefresh, deduceTemplateGroup, onEditEmployee, onWriteEmail }: {
   employees: Employee[]; onCopy: (t: string) => void; emailCopyFormat: string; companyName?: string;
   onRefresh?: () => void;
   deduceTemplateGroup: string;
+  onEditEmployee?: (emp: Employee) => void;
+  onWriteEmail?: (emp: Employee) => void;
 }) {
   const { t } = useI18n();
   const [letterMap, setLetterMap] = useState<Record<number, DevLetter[]>>({});
@@ -1411,10 +1509,24 @@ function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyNa
           },
         },
         {
-          title: '', key: 'actions', align: 'center',
-          width: colWidths.actions, onHeaderCell: resizeCell('actions'),
+          title: t('操作'), key: 'actions', align: 'center',
+          width: Math.max(colWidths.actions, 108), onHeaderCell: resizeCell('actions'),
           render: (_: unknown, r: Employee) => (
             <Space size={0}>
+              <Tooltip title={t('编辑员工')}>
+                <Button
+                  size="small" type="text"
+                  icon={<EditOutlined style={{ color: '#4f46e5' }} />}
+                  onClick={(ev) => { ev.stopPropagation(); onEditEmployee?.(r); }}
+                />
+              </Tooltip>
+              <Tooltip title={t('写开发信')}>
+                <Button
+                  size="small" type="text"
+                  icon={<SendOutlined style={{ color: '#0ea5e9' }} />}
+                  onClick={(ev) => { ev.stopPropagation(); onWriteEmail?.(r); }}
+                />
+              </Tooltip>
               <Tooltip title={expandedKeys.includes(r.id) ? t('收起') : t('查看该员工全部信息')}>
                 <Button
                   size="small" type="text"
@@ -1495,8 +1607,6 @@ function EmployeeDetailPanel({ employee: e, letters, lettersLoading, onCopy, ema
         labelStyle={{ whiteSpace: 'nowrap' }}
         items={[
           { key: 'position', label: t('职位'), children: e.position || '-' },
-          { key: 'department', label: t('部门'), children: e.department || '-' },
-          { key: 'seniority', label: t('资历'), children: e.seniority || '-' },
           { key: 'phone', label: t('电话'), children: copyText(e.phone) },
           { key: 'whatsapp', label: 'WhatsApp', children: copyText(e.whatsapp) },
           { key: 'personal_email', label: t('个人邮箱'), children: copyText(e.personal_email) },
