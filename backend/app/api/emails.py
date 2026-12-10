@@ -212,8 +212,16 @@ async def update_email(email_id: int, body: EmailUpdate, db: AsyncSession = Depe
 
 @router.delete("/{email_id}", status_code=204)
 async def delete_email(email_id: int, db: AsyncSession = Depends(get_db)):
-    """Delete an email record."""
+    """Delete an email record and clear Employee.personal_email if it matched."""
     email_obj = await db.get(Email, email_id)
     if not email_obj:
         raise HTTPException(status_code=404, detail="Email not found")
+    if email_obj.employee_id:
+        employee = await db.get(Employee, email_obj.employee_id)
+        if (
+            employee
+            and employee.personal_email
+            and employee.personal_email.strip().lower() == email_obj.email.strip().lower()
+        ):
+            employee.personal_email = None
     await db.delete(email_obj)

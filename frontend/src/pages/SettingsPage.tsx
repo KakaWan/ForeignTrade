@@ -15,13 +15,15 @@ import {
   DownloadOutlined, UploadOutlined,
 } from '@ant-design/icons';
 import { settingsApi } from '../api/settings';
-import api from '../api/client';
+import { emailPatternApi } from '../api/emailPatterns';
 import { backupApi } from '../api/backup';
+import { getErrorMessage } from '../utils/errors';
 import ProductManagerModal from '../components/ProductManagerModal';
 import { PageHeader } from '../components/layout/PageContainer';
 import { colors } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import type { EmailPattern, AiPatternItem, BackupItem, SmtpDnsCheckResult } from '../types';
+import { DEFAULT_EMAIL_COPY_FORMAT, formatEmailCopy } from '../utils/emailCopy';
 import { useI18n } from '../i18n';
 
 const { Text, Paragraph } = Typography;
@@ -85,11 +87,7 @@ export default function SettingsPage() {
 
   const loadPatterns = async () => {
     try {
-      const resp = await fetch('/api/email-patterns');
-      if (resp.ok) {
-        const data = await resp.json();
-        setPatterns(Array.isArray(data) ? data : []);
-      }
+      setPatterns(await emailPatternApi.list());
     } catch { /* patterns not critical */ }
   };
 
@@ -134,6 +132,7 @@ export default function SettingsPage() {
       smtp_hourly_limit: data.smtp_hourly_limit ?? 10,
       smtp_min_interval_seconds: data.smtp_min_interval_seconds ?? 90,
       smtp_recipient_cooldown_hours: data.smtp_recipient_cooldown_hours ?? 24,
+      smtp_company_cooldown_days: data.smtp_company_cooldown_days ?? 3,
       smtp_append_opt_out: data.smtp_append_opt_out ?? true,
       smtp_opt_out_text: data.smtp_opt_out_text || '',
     });
@@ -209,11 +208,11 @@ export default function SettingsPage() {
 
   const handleTogglePattern = async (patternId: number, enabled: boolean) => {
     try {
-      await api.put(`/email-patterns/${patternId}`, { is_enabled: enabled });
+      await emailPatternApi.update(patternId, { is_enabled: enabled });
       loadPatterns();
       message.success(t('已更新'));
-    } catch {
-      message.error(t('更新失败'));
+    } catch (err) {
+      message.error(getErrorMessage(err, t('更新失败')));
     }
   };
 
@@ -231,21 +230,15 @@ export default function SettingsPage() {
   const handleAddPattern = async () => {
     try {
       const values = await addForm.validateFields();
-      const resp = await fetch('/api/email-patterns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...values, template_group: addGroup }),
-      });
-      if (!resp.ok) {
-        const err = await resp.json();
-        message.error(err.detail || '添加失败');
-        return;
-      }
+      await emailPatternApi.create({ ...values, template_group: addGroup });
       message.success('格式已添加');
       setAddModalOpen(false);
       addForm.resetFields();
       loadPatterns();
-    } catch { message.error('添加失败'); }
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      message.error(getErrorMessage(err, '添加失败'));
+    }
   };
 
   // Handle AI pattern generation
@@ -257,21 +250,16 @@ export default function SettingsPage() {
       const country = (document.getElementById('ai-country') as HTMLInputElement)?.value || '';
       const industry = (document.getElementById('ai-industry') as HTMLInputElement)?.value || '';
       const prompt = (document.getElementById('ai-prompt') as HTMLInputElement)?.value || '';
-      const resp = await fetch('/api/email-patterns/ai-generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ country: country || undefined, industry: industry || undefined, template_group: aiGroup, prompt: prompt || undefined }),
+      const data = await emailPatternApi.aiGenerate({
+        country: country || undefined,
+        industry: industry || undefined,
+        template_group: aiGroup,
+        prompt: prompt || undefined,
       });
-      if (!resp.ok) {
-        const err = await resp.json();
-        message.error(err.detail || 'AI 生成失败');
-        return;
-      }
-      const data = await resp.json();
       setAiResults(data);
       setAiSelected(new Set(data.map((_: unknown, i: number) => i)));
-    } catch (err: any) {
-      message.error('AI 生成失败: ' + (err?.message || '网络错误'));
+    } catch (err: unknown) {
+      message.error('AI 生成失败: ' + getErrorMessage(err, '网络错误'));
     } finally { setAiLoading(false); }
   };
 
@@ -282,12 +270,8 @@ export default function SettingsPage() {
     let success = 0;
     for (const item of selected) {
       try {
-        const resp = await fetch('/api/email-patterns', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...item, template_group: aiGroup, is_enabled: true }),
-        });
-        if (resp.ok) success++;
+        await emailPatternApi.create({ ...item, template_group: aiGroup, is_enabled: true });
+        success++;
       } catch { /* best-effort */ }
     }
     message.success(`已添加 ${success} 个格式`);
@@ -591,10 +575,10 @@ export default function SettingsPage() {
                                   render: (_: unknown, record: EmailPattern) => (
                                     <Popconfirm title="确定删除此格式？" onConfirm={async () => {
                                       try {
-                                        await fetch(`/api/email-patterns/${record.id}`, { method: 'DELETE' });
+                                        await emailPatternApi.delete(record.id);
                                         loadPatterns();
                                         message.success('已删除');
-                                      } catch { message.error('删除失败'); }
+                                      } catch (err) { message.error(getErrorMessage(err, '删除失败')); }
                                     }}>
                                       <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                                     </Popconfirm>
@@ -612,10 +596,10 @@ export default function SettingsPage() {
                                   cancelText: '取消',
                                   onOk: async () => {
                                     try {
-                                      await fetch(`/api/email-patterns/reset/${group}`, { method: 'POST' });
+                                      await emailPatternApi.resetGroup(group);
                                       loadPatterns();
                                       message.success('已重置为默认设置');
-                                    } catch { message.error('重置失败'); }
+                                    } catch (err) { message.error(getErrorMessage(err, '重置失败')); }
                                   },
                                 });
                               }}>{t('重置为默认设置')}</Button>
@@ -643,13 +627,13 @@ export default function SettingsPage() {
                     <Input
                       value={(() => {
                         const fmt = (settings as any)?.email_copy_format;
-                        return fmt || '"{company_name} {full_name}-{position}" <{email}>';
+                        return fmt || DEFAULT_EMAIL_COPY_FORMAT;
                       })()}
                       onChange={(e) => {
                         const newSettings = { ...(settings as any), email_copy_format: e.target.value };
                         setSettings(newSettings);
                       }}
-                      placeholder='"{company_name} {full_name}-{position}" <{email}>'
+                      placeholder={DEFAULT_EMAIL_COPY_FORMAT}
                       style={{ fontFamily: 'monospace' }}
                     />
                   </Form.Item>
@@ -658,17 +642,12 @@ export default function SettingsPage() {
                   <Card size="small" style={{ marginBottom: 16, background: '#f8fafc', borderRadius: 8 }}>
                     <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('预览效果')}：</Text>
                     <Text strong style={{ fontSize: 13, fontFamily: 'monospace' }}>
-                      {(() => {
-                        const fmt = (settings as any)?.email_copy_format || '"{company_name} {full_name}-{position}" <{email}>';
-                        let result = fmt;
-                        result = result.replace(/\{company_name\}/g, 'Bernsteiner GmbH');
-                        result = result.replace(/\{full_name\}/g, 'Barbara B');
-                        result = result.replace(/\{position\}/g, 'CEO');
-                        result = result.replace(/\{email\}/g, 'barbara.b@bernsteiner.at');
-                        result = result.replace(/-+(?=[\s,>])/g, '');
-                        result = result.replace(/\s{2,}/g, ' ');
-                        return result;
-                      })()}
+                      {formatEmailCopy((settings as any)?.email_copy_format, {
+                        company_name: 'Bernsteiner GmbH',
+                        full_name: 'Barbara B',
+                        position: 'CEO',
+                        email: 'barbara.b@bernsteiner.at',
+                      })}
                     </Text>
                     <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>
                       示例数据：Bernsteiner GmbH / Barbara B / CEO / barbara.b@bernsteiner.at
@@ -782,11 +761,16 @@ export default function SettingsPage() {
                   </Row>
                   <Row gutter={16} align="middle">
                     <Col span={6}>
+                      <Form.Item label={t('同企业冷却 (天)')} name="smtp_company_cooldown_days" tooltip={t('同一企业下不同联系人错峰联系的建议间隔天数（设为 0 关闭提醒），防止同企业多人同天收信引发反感')}>
+                        <InputNumber min={0} max={90} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
                       <Form.Item label={t('默认附带合规退订提示')} name="smtp_append_opt_out" valuePropName="checked">
                         <Switch />
                       </Form.Item>
                     </Col>
-                    <Col span={18}>
+                    <Col span={12}>
                       <Form.Item label={t('退订提示文案')} name="smtp_opt_out_text">
                         <Input placeholder='If you prefer not to receive further emails from us, simply reply with "unsubscribe".' />
                       </Form.Item>

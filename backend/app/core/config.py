@@ -33,7 +33,8 @@ PERSISTED_FIELDS = {
     "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_use_tls",
     "smtp_from_name", "smtp_reply_to",
     "smtp_daily_limit", "smtp_hourly_limit", "smtp_min_interval_seconds",
-    "smtp_recipient_cooldown_hours", "smtp_append_opt_out", "smtp_opt_out_text",
+    "smtp_recipient_cooldown_hours", "smtp_company_cooldown_days",
+    "smtp_append_opt_out", "smtp_opt_out_text",
     "email_copy_format",
     "backup_enabled", "backup_interval", "backup_unit", "backup_keep_count",
 }
@@ -110,7 +111,7 @@ class Settings(BaseSettings):
     email_deduce_mode: str = "disabled"  # disabled / manual / auto
 
     # Email Copy Format
-    email_copy_format: str = '"{company_name} {full_name}-{position}" <{email}>'
+    email_copy_format: str = '"{company_name}-{full_name}-{position}" <{email}>'
 
     # AI API - Anthropic
     anthropic_api_key: Optional[str] = None
@@ -139,6 +140,7 @@ class Settings(BaseSettings):
     smtp_hourly_limit: int = 10               # Avoid burst spikes
     smtp_min_interval_seconds: int = 90       # Minimum gap between consecutive SMTP sends
     smtp_recipient_cooldown_hours: int = 24   # Prevent accidental duplicate emails to same recipient
+    smtp_company_cooldown_days: int = 3       # Stagger outreach across different contacts at the same company
     smtp_append_opt_out: bool = True          # Append polite B2B opt-out line (CAN-SPAM / GDPR)
     smtp_opt_out_text: str = 'If you prefer not to receive further emails from us, simply reply with "unsubscribe" and I will remove you immediately.'
 

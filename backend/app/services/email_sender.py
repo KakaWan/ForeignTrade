@@ -259,6 +259,47 @@ async def check_recipient_cooldown(db: AsyncSession, to_email: str) -> int:
     return max(0, remaining)
 
 
+async def check_company_cooldown(
+    db: AsyncSession,
+    company_id: Optional[int],
+    exclude_employee_id: Optional[int] = None,
+) -> Optional[dict]:
+    """Check if another contact at the same company was emailed within smtp_company_cooldown_days."""
+    if not company_id or settings.smtp_company_cooldown_days <= 0:
+        return None
+    from app.models.employee import Employee
+    cutoff = datetime.utcnow() - timedelta(days=settings.smtp_company_cooldown_days)
+    query = (
+        select(DevLetter)
+        .where(
+            DevLetter.company_id == company_id,
+            DevLetter.is_sent.is_(True),
+            DevLetter.sent_at >= cutoff,
+        )
+        .order_by(DevLetter.sent_at.desc())
+        .limit(1)
+    )
+    if exclude_employee_id:
+        query = query.where(DevLetter.employee_id != exclude_employee_id)
+    res = await db.execute(query)
+    recent = res.scalar_one_or_none()
+    if not recent or not recent.sent_at:
+        return None
+    emp_name = None
+    if recent.employee_id:
+        emp = await db.get(Employee, recent.employee_id)
+        if emp:
+            emp_name = emp.full_name
+    next_safe = recent.sent_at + timedelta(days=settings.smtp_company_cooldown_days)
+    days_left = max(1, int((next_safe - datetime.utcnow()).total_seconds() // 86400) + 1)
+    return {
+        "last_sent_at": recent.sent_at,
+        "last_employee_name": emp_name,
+        "next_safe_date": next_safe,
+        "days_remaining": days_left,
+    }
+
+
 async def analyze_deliverability(
     subject: str,
     content: str,
@@ -266,6 +307,8 @@ async def analyze_deliverability(
     to_email: Optional[str],
     append_opt_out: Optional[bool],
     db: AsyncSession,
+    company_id: Optional[int] = None,
+    employee_id: Optional[int] = None,
 ) -> dict:
     """Run pre-flight spam-risk, compliance, and quota checks."""
     issues: list[dict] = []
@@ -413,6 +456,18 @@ async def analyze_deliverability(
             "suggestion": "为避免重复打扰导致投诉，请等待冷却期结束或手动跟进。",
         })
         score -= 20
+
+    # 9. Same-company cooldown warning (multi-contact stagger protection)
+    comp_cd = await check_company_cooldown(db, company_id, exclude_employee_id=employee_id)
+    if comp_cd:
+        who = comp_cd["last_employee_name"] or "其他联系人"
+        issues.append({
+            "level": "warning",
+            "code": "company_cooldown",
+            "message": f"同企业同事「{who}」在最近 {settings.smtp_company_cooldown_days} 天内刚被联系过（建议约 {comp_cd['days_remaining']} 天后再发）",
+            "suggestion": "建议先加入「外联队列」错峰排期发送，避免同一家公司短时间内收到多封开发信。",
+        })
+        score -= 10
 
     score = max(0, min(100, score))
     risk_level = "low" if score >= 80 else ("medium" if score >= 55 else "high")

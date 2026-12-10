@@ -30,7 +30,7 @@ class DevLetterCreate(BaseModel):
     recipient_email: Optional[str] = None
     cc: Optional[str] = None
     bcc: Optional[str] = None
-    content: str
+    content: str = ""
     body_html: Optional[str] = None
     step: Optional[int] = None
     language: str = "en"
@@ -39,21 +39,44 @@ class DevLetterCreate(BaseModel):
     ai_prompt: Optional[str] = None
     is_sent: bool = False
     send_method: str = "manual"
+    queue_status: str = "draft"  # draft / planned / queued / paused / sent
+    scheduled_for: Optional[datetime] = None
+    priority: int = 2
+    outreach_angle: Optional[str] = None
     notes: Optional[str] = None
 
 
 class DevLetterUpdate(BaseModel):
+    employee_id: Optional[int] = None
+    company_id: Optional[int] = None
+    email_id: Optional[int] = None
     subject: Optional[str] = None
     recipient_email: Optional[str] = None
     cc: Optional[str] = None
     bcc: Optional[str] = None
     content: Optional[str] = None
     body_html: Optional[str] = None
+    step: Optional[int] = None
     language: Optional[str] = None
     is_sent: Optional[bool] = None
     send_method: Optional[str] = None
     progress: Optional[str] = None
+    queue_status: Optional[str] = None
+    scheduled_for: Optional[datetime] = None
+    priority: Optional[int] = None
+    outreach_angle: Optional[str] = None
     notes: Optional[str] = None
+
+
+class DevLetterBatchUpdate(BaseModel):
+    ids: list[int] = Field(..., min_length=1)
+    queue_status: Optional[str] = None
+    scheduled_for: Optional[datetime] = None
+    priority: Optional[int] = None
+
+
+class DevLetterBatchDelete(BaseModel):
+    ids: list[int] = Field(..., min_length=1)
 
 
 class DevLetterRead(BaseModel):
@@ -62,6 +85,7 @@ class DevLetterRead(BaseModel):
     company_id: Optional[int] = None
     email_id: Optional[int] = None
     employee_name: Optional[str] = None
+    employee_position: Optional[str] = None
     company_name: Optional[str] = None
     subject: Optional[str] = None
     recipient_email: Optional[str] = None
@@ -78,11 +102,28 @@ class DevLetterRead(BaseModel):
     sent_at: Optional[datetime] = None
     send_method: str = "manual"
     progress: str = "draft"
+    queue_status: str = "draft"
+    scheduled_for: Optional[datetime] = None
+    priority: int = 2
+    outreach_angle: Optional[str] = None
+    company_cooldown_warning: Optional[str] = None
+    company_replied_warning: Optional[str] = None
     notes: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class CompanyPlanSummary(BaseModel):
+    company_id: int
+    cooldown_days: int
+    in_cooldown: bool
+    last_sent_at: Optional[datetime] = None
+    last_employee_name: Optional[str] = None
+    next_safe_date: datetime
+    replied_colleagues: list[str] = []
+    active_queue_count: int = 0
 
 
 class EmailSendRequest(BaseModel):
@@ -113,6 +154,8 @@ class SpamCheckRequest(BaseModel):
     content: str = ""
     body_html: Optional[str] = None
     to_email: Optional[str] = None
+    company_id: Optional[int] = None
+    employee_id: Optional[int] = None
     append_opt_out: Optional[bool] = None
 
 

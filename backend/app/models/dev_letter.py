@@ -38,6 +38,10 @@ class DevLetter(Base):
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
     send_method: Mapped[str] = mapped_column(String(20), default="manual")  # manual / smtp
     progress: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/sent/replied/interested/negotiating/closed
+    queue_status: Mapped[str] = mapped_column(String(20), default="draft", index=True, comment="draft/planned/queued/paused/sent")
+    scheduled_for: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True, comment="计划发送日期")
+    priority: Mapped[int] = mapped_column(Integer, default=2, comment="优先级: 1=高, 2=中, 3=低")
+    outreach_angle: Mapped[Optional[str]] = mapped_column(String(300), nullable=True, comment="针对该联系人的切入角度备忘")
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

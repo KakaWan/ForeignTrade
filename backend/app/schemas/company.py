@@ -56,6 +56,7 @@ class CompanyCreate(BaseModel):
     social_links: Optional[list[SocialLink]] = None
     notes: Optional[str] = None
     extra_data: Optional[dict] = None
+    priority: int = Field(0, ge=0, le=4)
     tags: Optional[list[str]] = None
     product_ids: Optional[list[int]] = None
 
@@ -87,6 +88,7 @@ class CompanyUpdate(BaseModel):
     extra_data: Optional[dict] = None
     is_favorite: Optional[bool] = None
     is_blacklisted: Optional[bool] = None
+    priority: Optional[int] = Field(None, ge=0, le=4)
     status: Optional[str] = None
     tags: Optional[list[str]] = None
     product_ids: Optional[list[int]] = None
@@ -121,6 +123,7 @@ class CompanyRead(BaseModel):
     extra_data: Optional[dict] = None
     is_favorite: bool = False
     is_blacklisted: bool = False
+    priority: int = 0
     status: str = "active"
     employee_count_actual: int = 0
     tags: list[str] = []

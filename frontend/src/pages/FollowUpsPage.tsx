@@ -72,6 +72,7 @@ export default function FollowUpsPage() {
     try {
       await followUpApi.delete(id);
       message.success(t('已删除'));
+      setSelectedRowKeys((prev) => prev.filter((k) => k !== id));
       refreshFollowUps();
       invalidate(['dashboard']);
     } catch {

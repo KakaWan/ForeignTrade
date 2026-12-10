@@ -38,6 +38,8 @@ class Company(Base):
     extra_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     is_favorite: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     is_blacklisted: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # 企业重要程度 / 业务契合度：0=未评级, 1=C(低), 2=B(中), 3=A(高), 4=S(核心)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/inactive/archived
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

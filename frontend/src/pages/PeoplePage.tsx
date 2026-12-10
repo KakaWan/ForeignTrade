@@ -12,11 +12,14 @@ import {
   SearchOutlined, StarOutlined, StarFilled, MailOutlined,
   DeleteOutlined, CopyOutlined, PlusOutlined,
   ThunderboltOutlined,
-  CheckOutlined, QuestionOutlined, MoreOutlined,
-  UserAddOutlined, EditOutlined, SyncOutlined, CalendarOutlined, SendOutlined,
+  MoreOutlined,
+  UserAddOutlined, EditOutlined, SyncOutlined, CalendarOutlined, SendOutlined, ScheduleOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import QuickFollowUpModal from '../components/QuickFollowUpModal';
+import OutreachQueueModal from '../components/OutreachQueueModal';
+import EmailVerifyIcon from '../components/EmailVerifyIcon';
+import EmployeeEditModal from '../components/EmployeeEditModal';
 import type { ColumnsType } from 'antd/es/table';
 import { employeeApi } from '../api/employees';
 import { emailApi } from '../api/emails';
@@ -28,19 +31,15 @@ import { ContactStatusTag, LetterStepTag } from '../components/ProgressTag';
 import ResizableTitle, { useResizableCols, useContainerWidth, FIT_SAFETY } from '../components/ResizableTitle';
 import { useAppStore } from '../store/useAppStore';
 import { useCachedData } from '../hooks/useCachedData';
-import { COUNTRIES, mergeOptions } from '../constants';
+import { COUNTRIES, LETTER_LANGUAGE_OPTIONS, STEP_COLORS, mergeOptions } from '../constants';
 import type { Employee, EmailBrief, PaginatedResult, DevLetter, ContactStatus, Product } from '../types';
 import { CONTACT_STATUS_CONFIG, LETTER_STEPS } from '../types';
 import { formatDateTime } from '../utils/date';
+import { DEFAULT_EMAIL_COPY_FORMAT, formatEmailCopy } from '../utils/emailCopy';
+import { copyToClipboard, extractCompanyDomain, pickBestEmail } from '../utils/employeeHelpers';
 import { useI18n } from '../i18n';
 
 const { Text, Paragraph } = Typography;
-
-const STATUS_OPTIONS = [
-  { value: 'valid', label: '✅ 有效', color: '#16a34a' },
-  { value: 'likely_valid', label: '❓ 可能有效', color: '#2563eb' },
-  { value: 'unknown', label: '❓ 未知', color: '#94a3b8' },
-];
 
 /** 员工表格默认列宽（可拖拽调整，结果存 store） */
 const COL_WIDTHS: Record<string, number> = {
@@ -69,51 +68,6 @@ const COL_MIN_WIDTHS: Record<string, number> = {
 /** 勾选框列宽（与 rowSelection.columnWidth 保持一致） */
 const SELECTION_COL_WIDTH = 32;
 
-function EmailVerifyIcon({ status, onStatusChange }: { status: string; onStatusChange?: (newStatus: string) => void }) {
-  const { t } = useI18n();
-  const icon = status === 'valid'
-    ? <CheckOutlined style={{ color: '#16a34a', fontSize: 14 }} />
-    : status === 'likely_valid'
-      ? <QuestionOutlined style={{ color: '#2563eb', fontSize: 14 }} />
-      : <QuestionOutlined style={{ color: '#94a3b8', fontSize: 14 }} />;
-
-  if (!onStatusChange) {
-    return <Tooltip title={t(STATUS_OPTIONS.find(o => o.value === status)?.label || '未知')}>{icon}</Tooltip>;
-  }
-
-  return (
-    <Dropdown
-      trigger={['click']}
-      menu={{
-        items: STATUS_OPTIONS.map(opt => ({
-          key: opt.value,
-          label: t(opt.label),
-          icon: status === opt.value ? <CheckOutlined style={{ color: opt.color }} /> : <span style={{ width: 14, display: 'inline-block' }} />,
-        })),
-        onClick: ({ key }) => { if (key !== status) onStatusChange(key); },
-        selectedKeys: [status],
-      }}
-    >
-      <Tooltip title={t('点击修改状态')}>{icon}</Tooltip>
-    </Dropdown>
-  );
-}
-
-/** Format an email address using the user's copy format template. */
-function formatEmailCopy(template: string, data: { company_name?: string; full_name: string; position?: string; email: string }): string {
-  let result = template;
-  result = result.replace(/\{company_name\}/g, data.company_name || '');
-  result = result.replace(/\{full_name\}/g, data.full_name || '');
-  result = result.replace(/\{position\}/g, data.position || '');
-  result = result.replace(/\{email\}/g, data.email);
-  // Clean up empty parts: "-" with empty position, extra spaces
-  result = result.replace(/-+(?=[\s,>])/g, '');     // dangling dash before space/comma/>
-  result = result.replace(/\s{2,}/g, ' ');           // double spaces
-  result = result.replace(/""\s/g, '');               // empty quoted name
-  result = result.replace(/"<\s/g, '<');              // empty name before <
-  return result.trim();
-}
-
 export default function PeoplePage() {
   const { t, lang } = useI18n();
   const navigate = useNavigate();
@@ -140,7 +94,7 @@ export default function PeoplePage() {
     navigate('/letter-generator');
   };
 
-  const emailCopyFormat = (settings as any)?.email_copy_format || '"{company_name} {full_name}-{position}" <{email}>';
+  const emailCopyFormat = (settings as any)?.email_copy_format || DEFAULT_EMAIL_COPY_FORMAT;
   const deduceTemplateGroup = (settings as any)?.email_deduce_template_group || 'standard';
   const deduceMode = (settings as any)?.email_deduce_mode || 'disabled';
 
@@ -201,6 +155,23 @@ export default function PeoplePage() {
   const [addForm] = Form.useForm();
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [deduceEmail, setDeduceEmail] = useState(false);
+  const [queueTarget, setQueueTarget] = useState<{
+    companyId?: number;
+    companyName?: string;
+    employeeId?: number;
+    employeeName?: string;
+    recipientEmail?: string;
+  } | null>(null);
+
+  const openQueueModal = (emp: Employee) => {
+    setQueueTarget({
+      companyId: emp.company_id,
+      companyName: emp.company_name,
+      employeeId: emp.id,
+      employeeName: emp.full_name,
+      recipientEmail: pickBestEmail(emp),
+    });
+  };
 
   // Company search (shared between add & edit modals)
   const [companyOptions, setCompanyOptions] = useState<{ label: string; value: number }[]>([]);
@@ -235,9 +206,7 @@ export default function PeoplePage() {
     }, 300);
   }, []);
 
-  // Edit employee form
-  const [editForm] = Form.useForm();
-  const [editModalOpen, setEditModalOpen] = useState(false);
+  // Edit employee modal (reuses shared EmployeeEditModal)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
 
   // Detail drawer
@@ -289,9 +258,7 @@ export default function PeoplePage() {
       if (deduceMode === 'manual' && deduceEmail) {
         try {
           const company = await companyApi.get(companyId);
-          const domain = company.domain || (() => {
-            try { return new URL(company.website!.startsWith('http') ? company.website! : `https://${company.website}`).hostname.replace('www.', ''); } catch { return ''; }
-          })();
+          const domain = extractCompanyDomain(company);
           if (domain) {
             message.loading({ content: '正在推导邮箱...', key: 'deduce', duration: 0 });
             await emailApi.deduce({ employee_id: employee.id, full_name: employee.full_name, domain, template_group: deduceTemplateGroup });
@@ -312,69 +279,7 @@ export default function PeoplePage() {
     } catch (err) { console.error(err); } finally { setDeduceLoadingId(null); }
   };
 
-  // Open edit modal
-  const openEditModal = async (emp: Employee) => {
-    handleCompanySearch('');
-    // Fetch full employee data to ensure all fields are available
-    let target = emp;
-    try {
-      target = await employeeApi.get(emp.id);
-    } catch {
-      // Fallback to list record
-    }
-    setEditingEmployee(target);
-    // Ensure the employee's current company is present in companyOptions so Select shows its name instead of raw ID
-    if (target.company_id && target.company_name) {
-      setCompanyOptions((prev) =>
-        prev.some((o) => o.value === target.company_id)
-          ? prev
-          : [{ label: target.company_name!, value: target.company_id! }, ...prev],
-      );
-    }
-    editForm.setFieldsValue({
-      company_id: target.company_id,
-      full_name: target.full_name,
-      position: target.position,
-      phone: target.phone,
-      personal_email: target.personal_email,
-      whatsapp: target.whatsapp,
-      linkedin: target.linkedin,
-      notes: target.notes,
-      birthday: target.birthday ? dayjs(target.birthday) : undefined,
-    });
-    setEditModalOpen(true);
-  };
-
-  const handleEditEmployee = async () => {
-    if (!editingEmployee) return;
-    try {
-      const values = await editForm.validateFields();
-      await employeeApi.update(editingEmployee.id, {
-        company_id: values.company_id || null,
-        full_name: values.full_name,
-        position: values.position || null,
-        phone: values.phone || null,
-        personal_email: values.personal_email || null,
-        whatsapp: values.whatsapp || null,
-        linkedin: values.linkedin || null,
-        notes: values.notes || null,
-        birthday: values.birthday ? values.birthday.format('YYYY-MM-DD') : null,
-      });
-      message.success('员工信息已更新');
-      setEditModalOpen(false);
-      setEditingEmployee(null);
-      editForm.resetFields();
-      refreshEmployees();
-      invalidate(['dashboard']);
-      // Refresh detail drawer if open for this employee
-      if (detailEmployee?.id === editingEmployee.id) {
-        try {
-          const updated = await employeeApi.get(editingEmployee.id);
-          setDetailEmployee(updated);
-        } catch { /* best-effort */ }
-      }
-    } catch { message.error('更新失败'); }
-  };
+  const openEditModal = (emp: Employee) => setEditingEmployee(emp);
 
   // Batch delete
   const handleBatchDelete = async () => {
@@ -400,9 +305,7 @@ export default function PeoplePage() {
     } catch { message.error('AI生成失败，请检查API设置'); } finally { setAiLoading(false); }
   };
 
-  const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text).then(() => message.success('已复制'));
-  };
+  const handleCopy = copyToClipboard;
 
   // ── Table columns ──────────────────────────────────
   const columns: ColumnsType<Employee> = [
@@ -613,7 +516,7 @@ export default function PeoplePage() {
                   setDeduceLoadingId(record.id);
                   try {
                     const company = await companyApi.get(record.company_id);
-                    const domain = company.domain || (() => { try { return new URL(company.website!.startsWith('http') ? company.website! : `https://${company.website}`).hostname.replace('www.', ''); } catch { return ''; } })();
+                    const domain = extractCompanyDomain(company);
                     if (!domain) { message.warning('企业无域名，无法推导'); return; }
                     message.loading({ content: '正在推导...', key: 'deduce', duration: 0 });
                     await emailApi.deduce({ employee_id: record.id, full_name: record.full_name, domain, template_group: deduceTemplateGroup });
@@ -632,6 +535,7 @@ export default function PeoplePage() {
           <Dropdown menu={{
             items: [
               { key: 'write', icon: <SendOutlined style={{ color: '#4f46e5' }} />, label: t('写开发信 / 发邮件'), onClick: () => openWriteEmail(record) },
+              { key: 'queue', icon: <ScheduleOutlined style={{ color: '#f59e0b' }} />, label: t('加入外联队列'), onClick: () => openQueueModal(record) },
               { key: 'followup', icon: <CalendarOutlined style={{ color: '#0ea5e9' }} />, label: t('添加跟进提醒'),
                 onClick: () => setFollowUpTarget({
                   companyId: record.company_id,
@@ -647,19 +551,14 @@ export default function PeoplePage() {
               },
               { key: 'copy', icon: <CopyOutlined />, label: t('复制邮箱'),
                 onClick: () => {
-                  const sorted = [...(record.emails || [])].sort((a, b) => {
-                    if (a.is_primary !== b.is_primary) return a.is_primary ? -1 : 1;
-                    const rank = (s: string) => (s === 'valid' ? 0 : s === 'likely_valid' ? 1 : 2);
-                    return rank(a.verification_status) - rank(b.verification_status);
-                  });
-                  const best = sorted[0]?.email || record.personal_email;
+                  const best = pickBestEmail(record);
                   if (best) handleCopy(best);
                   else message.warning(t('该联系人暂无邮箱'));
                 }
               },
               { type: 'divider' },
               { key: 'del', icon: <DeleteOutlined />, label: t('删除'), danger: true,
-                onClick: () => { Modal.confirm({ title: t('确定删除？'), content: t('删除员工 {name}', { name: record.full_name }), onOk: () => { employeeApi.delete(record.id).then(() => { message.success(t('已删除')); refreshEmployees(); invalidate(['companies', 'dashboard']); }).catch(() => message.error(t('删除失败'))); } }); }
+                onClick: () => { Modal.confirm({ title: t('确定删除？'), content: t('删除员工 {name}', { name: record.full_name }), onOk: () => { employeeApi.delete(record.id).then(() => { message.success(t('已删除')); setSelectedRowKeys((prev) => prev.filter((k) => k !== record.id)); refreshEmployees(); invalidate(['companies', 'dashboard']); }).catch(() => message.error(t('删除失败'))); } }); }
               },
             ],
           }} trigger={['click']}>
@@ -848,48 +747,20 @@ export default function PeoplePage() {
         </Form>
       </Modal>
 
-      {/* ── Edit Employee Modal ── */}
-      <Modal
-        title={t('编辑员工')}
-        open={editModalOpen}
-        onOk={handleEditEmployee}
-        onCancel={() => { setEditModalOpen(false); setEditingEmployee(null); editForm.resetFields(); }}
-        okText="保存"
-        width={520}
-        destroyOnClose
-      >
-        <Form form={editForm} layout="vertical" size="middle">
-          <Form.Item label="所属企业" name="company_id">
-            <Select
-              showSearch
-              allowClear
-              placeholder="输入关键字搜索企业...（可清空）"
-              filterOption={false}
-              onSearch={handleCompanySearch}
-              options={
-                editingEmployee?.company_id && editingEmployee?.company_name && !companyOptions.some((o) => o.value === editingEmployee.company_id)
-                  ? [{ label: editingEmployee.company_name, value: editingEmployee.company_id }, ...companyOptions]
-                  : companyOptions
-              }
-              loading={companySearchLoading}
-              notFoundContent={companySearchLoading ? '搜索中...' : '无匹配企业'}
-            />
-          </Form.Item>
-
-          <Row gutter={12}>
-            <Col span={12}><Form.Item label={t('姓名')} name="full_name" rules={[{ required: true }]}><Input placeholder="Alex Demo" /></Form.Item></Col>
-            <Col span={12}><Form.Item label={t('职位')} name="position"><AutoComplete options={frequentPositions.map(v => ({ value: v }))} placeholder="CTO" filterOption={(input, option) => (option?.value ?? '').toLowerCase().includes(input.toLowerCase())} /></Form.Item></Col>
-          </Row>
-          <Row gutter={12}>
-            <Col span={8}><Form.Item label={t('电话')} name="phone"><Input placeholder="+49 123 456789" /></Form.Item></Col>
-            <Col span={8}><Form.Item label="WhatsApp" name="whatsapp"><Input placeholder="+49 987 654321" /></Form.Item></Col>
-            <Col span={8}><Form.Item label={t('生日')} name="birthday"><DatePicker style={{ width: '100%' }} placeholder={t('选择生日')} format="YYYY-MM-DD" /></Form.Item></Col>
-          </Row>
-          <Form.Item label={t('个人邮箱')} name="personal_email"><Input placeholder="alex@example.com" /></Form.Item>
-          <Form.Item label="LinkedIn" name="linkedin"><Input placeholder="https://linkedin.com/in/xxx" /></Form.Item>
-          <Form.Item label={t('备注')} name="notes"><Input.TextArea rows={2} placeholder={t('个人备注...')} /></Form.Item>
-        </Form>
-      </Modal>
+      {/* ── Edit Employee Modal (shared) ── */}
+      <EmployeeEditModal
+        employee={editingEmployee}
+        onClose={() => setEditingEmployee(null)}
+        allowCompanyChange
+        frequentPositions={frequentPositions}
+        onSaved={(updated) => {
+          refreshEmployees();
+          invalidate(['companies', 'dashboard']);
+          if (detailEmployee?.id === updated.id) {
+            setDetailEmployee(updated);
+          }
+        }}
+      />
 
       {/* Dev letter floating card */}
       {devLetterContent && (
@@ -900,18 +771,7 @@ export default function PeoplePage() {
             extra={
               <Space size={4}>
                 <Select size="small" value={devLetterLang} onChange={setDevLetterLang} style={{ width: 80 }}
-                  options={[
-                    { label: '🇬🇧 English', value: 'en' },
-                    { label: '🇩🇪 Deutsch', value: 'de' },
-                    { label: '🇫🇷 Français', value: 'fr' },
-                    { label: '🇪🇸 Español', value: 'es' },
-                    { label: '🇮🇹 Italiano', value: 'it' },
-                    { label: '🇵🇹 Português', value: 'pt' },
-                    { label: '🇳🇱 Nederlands', value: 'nl' },
-                    { label: '🇷🇺 Русский', value: 'ru' },
-                    { label: '🇯🇵 日本語', value: 'ja' },
-                    { label: '🇨🇳 中文', value: 'zh' },
-                  ]}
+                  options={LETTER_LANGUAGE_OPTIONS.map((l) => ({ label: l.compact, value: l.value }))}
                 />
                 <Button size="small" icon={<CopyOutlined />} onClick={() => handleCopy(devLetterContent)}>复制</Button>
                 <Button size="small" type="primary" onClick={async () => {
@@ -945,6 +805,9 @@ export default function PeoplePage() {
           <Space size={8}>
             <Button size="small" type="primary" icon={<SendOutlined />} onClick={() => openWriteEmail(detailEmployee)}>
               {t('写开发信')}
+            </Button>
+            <Button size="small" icon={<ScheduleOutlined style={{ color: '#f59e0b' }} />} onClick={() => openQueueModal(detailEmployee)}>
+              {t('加入队列')}
             </Button>
             <Button
               size="small"
@@ -1010,7 +873,7 @@ export default function PeoplePage() {
                             setDeduceLoadingId(detailEmployee.id);
                             try {
                               const company = await companyApi.get(detailEmployee.company_id);
-                              const domain = company.domain || (() => { try { return new URL(company.website!.startsWith('http') ? company.website! : `https://${company.website}`).hostname.replace('www.', ''); } catch { return ''; } })();
+                              const domain = extractCompanyDomain(company);
                               if (!domain) { message.warning(t('关联企业无域名，无法推导邮箱')); return; }
                               message.loading({ content: t('正在推导邮箱...'), key: 'deduce', duration: 0 });
                               await emailApi.deduce({ employee_id: detailEmployee.id, full_name: detailEmployee.full_name, domain, template_group: deduceTemplateGroup });
@@ -1039,7 +902,7 @@ export default function PeoplePage() {
                           setDeduceLoadingId(detailEmployee.id);
                           try {
                             const company = await companyApi.get(detailEmployee.company_id);
-                            const domain = company.domain || (() => { try { return new URL(company.website!.startsWith('http') ? company.website! : `https://${company.website}`).hostname.replace('www.', ''); } catch { return ''; } })();
+                            const domain = extractCompanyDomain(company);
                             if (!domain) { message.warning(t('关联企业无域名，无法推导邮箱')); return; }
                             message.loading({ content: t('正在推导邮箱...'), key: 'deduce', duration: 0 });
                             await emailApi.deduce({ employee_id: detailEmployee.id, full_name: detailEmployee.full_name, domain, template_group: deduceTemplateGroup });
@@ -1254,12 +1117,19 @@ export default function PeoplePage() {
         employeeId={followUpTarget?.employeeId}
         employeeName={followUpTarget?.employeeName}
       />
+
+      <OutreachQueueModal
+        open={!!queueTarget}
+        onClose={() => setQueueTarget(null)}
+        companyId={queueTarget?.companyId}
+        companyName={queueTarget?.companyName}
+        employeeId={queueTarget?.employeeId}
+        employeeName={queueTarget?.employeeName}
+        defaultRecipientEmail={queueTarget?.recipientEmail}
+      />
     </div>
   );
 }
-
-// ── Step colors ──
-const STEP_COLORS = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#f59e0b', '#6b7280'];
 
 /** Dev letter history list with view / edit / delete. */
 function EmployeeLetterHistory({
@@ -1329,18 +1199,7 @@ function EmployeeLetterHistory({
           {t('AI 生成开发信')}
         </Button>
         <Select size="small" value={devLetterLang} onChange={onLangChange} style={{ width: 100 }}
-          options={[
-            { label: '🇬🇧 English', value: 'en' },
-            { label: '🇩🇪 Deutsch', value: 'de' },
-            { label: '🇫🇷 Français', value: 'fr' },
-            { label: '🇪🇸 Español', value: 'es' },
-            { label: '🇮🇹 Italiano', value: 'it' },
-            { label: '🇵🇹 Português', value: 'pt' },
-            { label: '🇳🇱 Nederlands', value: 'nl' },
-            { label: '🇷🇺 Русский', value: 'ru' },
-            { label: '🇯🇵 日本語', value: 'ja' },
-            { label: '🇨🇳 中文', value: 'zh' },
-          ]}
+          options={LETTER_LANGUAGE_OPTIONS.map((l) => ({ label: l.compact, value: l.value }))}
         />
       </div>
 

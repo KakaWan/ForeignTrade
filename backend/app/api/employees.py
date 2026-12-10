@@ -17,7 +17,11 @@ from app.models.email import Email
 from app.models.product import CompanyProduct
 from app.schemas.employee import EmployeeCreate, EmployeeUpdate, EmployeeRead, EmployeeList, EmailBrief
 from app.services.company_filters import country_match
-from app.services.dedup_service import check_employee_duplicate, normalize_person_name
+from app.services.dedup_service import (
+    _extract_domain as dedup_extract_domain,
+    check_employee_duplicate,
+    normalize_person_name,
+)
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
@@ -59,17 +63,14 @@ def _build_employee_read(
     )
 
 
-def _extract_domain(website: Optional[str]) -> str:
-    """Extract domain from a website URL string."""
-    if not website:
-        return ""
-    url = website if website.startswith("http") else f"https://{website}"
-    try:
-        from urllib.parse import urlparse
-        hostname = urlparse(url).hostname or ""
-        return re.sub(r"^www\.", "", hostname)
-    except Exception:
-        return ""
+def _split_full_name(full_name: str) -> tuple[Optional[str], Optional[str]]:
+    """Split a full_name into (first_name, last_name) consistently across create & update."""
+    parts = (full_name or "").strip().split()
+    if len(parts) >= 2:
+        return parts[0], parts[-1]
+    if len(parts) == 1:
+        return None, parts[0]
+    return None, None
 
 
 async def _auto_deduce_after_create(
@@ -84,7 +85,7 @@ async def _auto_deduce_after_create(
     if not company or not employee.full_name:
         return
 
-    domain = company.domain or _extract_domain(company.website)
+    domain = company.domain or (dedup_extract_domain(company.website) if company.website else None) or ""
     if not domain:
         return
 
@@ -105,52 +106,90 @@ async def _auto_deduce_after_create(
 
 
 async def _sync_personal_email(
-    db: AsyncSession, employee_id: int, personal_email: Optional[str]
+    db: AsyncSession,
+    employee_id: int,
+    personal_email: Optional[str],
+    old_personal_email: Optional[str] = None,
 ) -> None:
-    """Ensure personal_email is reflected in the Email records table.
+    """Keep the manual 'personal' Email row strictly in sync with Employee.personal_email.
 
-    - If personal_email is provided and no matching Email record exists, create one
-      (source='manual', is_primary=True).
-    - If personal_email is cleared, remove the manual Email record if it exists.
+    - When personal_email is set/changed: update the existing manual personal Email row
+      in-place (cleaning up any historical duplicates) instead of inserting a second row.
+    - When personal_email is cleared: remove the manual personal Email row(s).
     """
-    if personal_email:
-        # Check if this email already exists as a record
-        existing = await db.execute(
+    new_email = (personal_email or "").strip()
+    old_email = (old_personal_email or "").strip()
+
+    # Load all existing manual personal email rows for this employee
+    personal_rows_res = await db.execute(
+        select(Email)
+        .where(
+            Email.employee_id == employee_id,
+            Email.source == "manual",
+            Email.pattern_type == "personal",
+        )
+        .order_by(Email.id)
+    )
+    personal_rows = list(personal_rows_res.scalars().all())
+
+    if new_email:
+        # Check if new_email already exists as any Email row for this employee
+        existing_res = await db.execute(
             select(Email).where(
                 Email.employee_id == employee_id,
-                Email.email == personal_email,
+                Email.email == new_email,
             )
         )
-        if not existing.scalar_one_or_none():
-            # Create Email record for the personal email
-            email_obj = Email(
-                employee_id=employee_id,
-                email=personal_email,
-                pattern_type="personal",
-                is_primary=True,
-                source="manual",
-            )
-            db.add(email_obj)
-            # Un-mark other primaries — use bulk UPDATE instead of N+1
-            await db.execute(
-                update(Email)
-                .where(
-                    Email.employee_id == employee_id,
-                    Email.email != personal_email,
-                    Email.is_primary == True,
+        existing_target = existing_res.scalar_one_or_none()
+
+        if existing_target:
+            existing_target.is_primary = True
+            # Remove any stale personal rows pointing to an older address
+            for row in personal_rows:
+                if row.id != existing_target.id:
+                    await db.delete(row)
+        elif personal_rows:
+            # Update the primary personal row in-place so old email is replaced, not duplicated
+            keep = personal_rows[0]
+            keep.email = new_email
+            keep.is_primary = True
+            keep.verification_status = "unknown"
+            for dup in personal_rows[1:]:
+                await db.delete(dup)
+        else:
+            db.add(
+                Email(
+                    employee_id=employee_id,
+                    email=new_email,
+                    pattern_type="personal",
+                    is_primary=True,
+                    source="manual",
                 )
-                .values(is_primary=False)
             )
-            await db.flush()
-    else:
-        # personal_email was cleared — remove manual Email record if it exists
+
+        # Un-mark other primaries for this employee
         await db.execute(
-            delete(Email).where(
+            update(Email)
+            .where(
                 Email.employee_id == employee_id,
-                Email.source == "manual",
-                Email.pattern_type == "personal",
+                Email.email != new_email,
+                Email.is_primary == True,
             )
+            .values(is_primary=False)
         )
+        await db.flush()
+    else:
+        # personal_email was cleared — remove manual personal Email rows
+        for row in personal_rows:
+            await db.delete(row)
+        if old_email:
+            await db.execute(
+                delete(Email).where(
+                    Email.employee_id == employee_id,
+                    Email.source == "manual",
+                    Email.email == old_email,
+                )
+            )
         await db.flush()
 
 
@@ -452,12 +491,11 @@ async def create_employee(
     # Auto-parse first_name/last_name from full_name if not provided
     data = body.model_dump(exclude={"tags"}, exclude_none=True)
     if not data.get("first_name") and not data.get("last_name") and data.get("full_name"):
-        parts = data["full_name"].strip().split()
-        if len(parts) >= 2:
-            data["first_name"] = parts[0]
-            data["last_name"] = parts[-1]
-        elif len(parts) == 1:
-            data["last_name"] = parts[0]
+        first_name, last_name = _split_full_name(data["full_name"])
+        if first_name is not None:
+            data["first_name"] = first_name
+        if last_name is not None:
+            data["last_name"] = last_name
 
     employee = Employee(**data)
     db.add(employee)
@@ -496,7 +534,23 @@ async def update_employee(
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
 
+    old_personal_email = employee.personal_email
     update_data = body.model_dump(exclude_unset=True, exclude={"tags"})
+
+    # Normalize personal_email whitespace
+    if "personal_email" in update_data and update_data["personal_email"] is not None:
+        cleaned_email = update_data["personal_email"].strip()
+        update_data["personal_email"] = cleaned_email or None
+
+    # Re-parse first_name / last_name when full_name changes (unless explicitly supplied)
+    if (
+        "full_name" in update_data
+        and update_data["full_name"]
+        and "first_name" not in update_data
+        and "last_name" not in update_data
+    ):
+        update_data["first_name"], update_data["last_name"] = _split_full_name(update_data["full_name"])
+
     for field, value in update_data.items():
         setattr(employee, field, value)
 
@@ -514,7 +568,12 @@ async def update_employee(
 
     # Sync personal_email to Email records if it changed
     if "personal_email" in update_data:
-        await _sync_personal_email(db, employee_id, update_data["personal_email"])
+        await _sync_personal_email(
+            db,
+            employee_id,
+            update_data["personal_email"],
+            old_personal_email=old_personal_email,
+        )
 
     # Load company + emails relationships for response (populate_existing to refresh cache)
     result = await db.execute(

@@ -1,11 +1,11 @@
 """Development letter API endpoints (AI generation, custom compose, SMTP send & guardrails)."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -15,6 +15,9 @@ from app.models.dev_letter import DevLetter
 from app.models.employee import Employee
 from app.models.sender_profile import SenderProfile
 from app.schemas.dev_letter import (
+    CompanyPlanSummary,
+    DevLetterBatchDelete,
+    DevLetterBatchUpdate,
     DevLetterCreate,
     DevLetterGenerate,
     DevLetterRead,
@@ -32,6 +35,7 @@ from app.services.ai_service import (
 )
 from app.services.email_sender import (
     analyze_deliverability,
+    check_company_cooldown,
     check_recipient_cooldown,
     get_send_quota_status,
     send_email_smtp,
@@ -68,6 +72,7 @@ async def _enrich_letter(db: AsyncSession, letter: DevLetter) -> DevLetterRead:
         emp = await db.get(Employee, letter.employee_id)
         if emp:
             data.employee_name = emp.full_name
+            data.employee_position = emp.position
     if letter.company_id:
         comp = await db.get(Company, letter.company_id)
         if comp:
@@ -102,8 +107,65 @@ async def spam_check(
         to_email=body.to_email,
         append_opt_out=body.append_opt_out,
         db=db,
+        company_id=body.company_id,
+        employee_id=body.employee_id,
     )
     return SpamCheckResponse(**result)
+
+
+@router.get("/company-plan/{company_id}", response_model=CompanyPlanSummary)
+async def get_company_plan(
+    company_id: int,
+    exclude_employee_id: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return same-company cooldown status, replied colleagues, and next staggered schedule date."""
+    now = datetime.utcnow()
+    cooldown_days = max(0, settings.smtp_company_cooldown_days)
+    cd = await check_company_cooldown(db, company_id, exclude_employee_id=exclude_employee_id)
+
+    # Active queue items for this company (planned / queued)
+    q_res = await db.execute(
+        select(DevLetter).where(
+            DevLetter.company_id == company_id,
+            DevLetter.is_sent.is_(False),
+            DevLetter.queue_status.in_(["planned", "queued"]),
+        )
+    )
+    active_items = q_res.scalars().all()
+
+    # Compute next staggered date: max(last_sent_at, max(scheduled_for)) + cooldown_days
+    latest_anchor: Optional[datetime] = cd["last_sent_at"] if cd else None
+    for item in active_items:
+        anchor = item.scheduled_for or item.created_at
+        if anchor and (latest_anchor is None or anchor > latest_anchor):
+            latest_anchor = anchor
+
+    if latest_anchor and cooldown_days > 0:
+        candidate = latest_anchor + timedelta(days=cooldown_days)
+        next_safe = candidate if candidate > now else now
+    else:
+        next_safe = now
+
+    # Colleagues already in follow_up / partner
+    rep_res = await db.execute(
+        select(Employee.full_name).where(
+            Employee.company_id == company_id,
+            Employee.contact_status.in_(["follow_up", "partner"]),
+        )
+    )
+    replied = [r[0] for r in rep_res.all() if r[0]]
+
+    return CompanyPlanSummary(
+        company_id=company_id,
+        cooldown_days=cooldown_days,
+        in_cooldown=cd is not None,
+        last_sent_at=cd["last_sent_at"] if cd else None,
+        last_employee_name=cd["last_employee_name"] if cd else None,
+        next_safe_date=next_safe,
+        replied_colleagues=replied,
+        active_queue_count=len(active_items),
+    )
 
 
 @router.post("/send", response_model=DevLetterRead)
@@ -200,6 +262,7 @@ async def send_letter_via_smtp(
         letter.is_sent = True
         letter.sent_at = now
         letter.send_method = "smtp"
+        letter.queue_status = "sent"
         if letter.progress == "draft":
             letter.progress = "sent"
         if body.step:
@@ -229,6 +292,7 @@ async def send_letter_via_smtp(
             sent_at=now,
             send_method="smtp",
             progress="sent",
+            queue_status="sent",
         )
         db.add(letter)
 
@@ -455,10 +519,13 @@ async def list_dev_letters(
     employee_id: Optional[int] = None,
     company_id: Optional[int] = None,
     is_sent: Optional[bool] = None,
-    limit: int = 100,
+    queue_status: Optional[str] = None,
+    priority: Optional[int] = None,
+    due_only: bool = False,
+    limit: int = 200,
     db: AsyncSession = Depends(get_db),
 ):
-    """List development letters, optionally filtered by employee, company, or sent/draft status."""
+    """List development letters / outreach queue items with batch-enriched company cooldown & reply alerts."""
     query = select(DevLetter)
     if employee_id:
         query = query.where(DevLetter.employee_id == employee_id)
@@ -466,7 +533,25 @@ async def list_dev_letters(
         query = query.where(DevLetter.company_id == company_id)
     if is_sent is not None:
         query = query.where(DevLetter.is_sent.is_(is_sent))
-    query = query.order_by(DevLetter.updated_at.desc(), DevLetter.created_at.desc()).limit(min(limit, 500))
+    if queue_status:
+        statuses = [s.strip() for s in queue_status.split(",") if s.strip()]
+        if len(statuses) == 1:
+            query = query.where(DevLetter.queue_status == statuses[0])
+        elif statuses:
+            query = query.where(DevLetter.queue_status.in_(statuses))
+    if priority:
+        query = query.where(DevLetter.priority == priority)
+    if due_only:
+        now = datetime.utcnow()
+        query = query.where(
+            DevLetter.is_sent.is_(False),
+            (DevLetter.scheduled_for.is_(None)) | (DevLetter.scheduled_for <= now),
+        )
+    query = query.order_by(
+        DevLetter.priority.asc(),
+        DevLetter.scheduled_for.asc().nulls_last(),
+        DevLetter.updated_at.desc(),
+    ).limit(min(limit, 500))
 
     result = await db.execute(query)
     letters = result.scalars().all()
@@ -474,41 +559,122 @@ async def list_dev_letters(
     emp_ids = {l.employee_id for l in letters if l.employee_id}
     comp_ids = {l.company_id for l in letters if l.company_id}
 
-    emp_map: dict[int, str] = {}
+    emp_map: dict[int, tuple[str, Optional[str]]] = {}
     if emp_ids:
-        res = await db.execute(select(Employee.id, Employee.full_name).where(Employee.id.in_(emp_ids)))
-        emp_map = {row[0]: row[1] for row in res.all()}
+        res = await db.execute(
+            select(Employee.id, Employee.full_name, Employee.position).where(Employee.id.in_(emp_ids))
+        )
+        emp_map = {row[0]: (row[1], row[2]) for row in res.all()}
 
     comp_map: dict[int, str] = {}
     if comp_ids:
         res = await db.execute(select(Company.id, Company.name).where(Company.id.in_(comp_ids)))
         comp_map = {row[0]: row[1] for row in res.all()}
 
+    # Batch-load same-company recent sends (for cooldown alert) & replied colleagues (for reply alert)
+    cooldown_map: dict[int, tuple[datetime, Optional[int], Optional[str]]] = {}
+    replied_map: dict[int, list[tuple[int, str]]] = {}
+    if comp_ids:
+        if settings.smtp_company_cooldown_days > 0:
+            cutoff = datetime.utcnow() - timedelta(days=settings.smtp_company_cooldown_days)
+            cd_res = await db.execute(
+                select(DevLetter.company_id, DevLetter.sent_at, DevLetter.employee_id)
+                .where(
+                    DevLetter.company_id.in_(comp_ids),
+                    DevLetter.is_sent.is_(True),
+                    DevLetter.sent_at >= cutoff,
+                )
+                .order_by(DevLetter.sent_at.desc())
+            )
+            cd_emp_ids = set()
+            raw_cd: dict[int, tuple[datetime, Optional[int]]] = {}
+            for cid, sat, eid in cd_res.all():
+                if cid and cid not in raw_cd and sat:
+                    raw_cd[cid] = (sat, eid)
+                    if eid:
+                        cd_emp_ids.add(eid)
+            cd_emp_names: dict[int, str] = {}
+            if cd_emp_ids:
+                en_res = await db.execute(select(Employee.id, Employee.full_name).where(Employee.id.in_(cd_emp_ids)))
+                cd_emp_names = {r[0]: r[1] for r in en_res.all()}
+            for cid, (sat, eid) in raw_cd.items():
+                cooldown_map[cid] = (sat, eid, cd_emp_names.get(eid) if eid else None)
+
+        rep_res = await db.execute(
+            select(Employee.company_id, Employee.id, Employee.full_name).where(
+                Employee.company_id.in_(comp_ids),
+                Employee.contact_status.in_(["follow_up", "partner"]),
+            )
+        )
+        for cid, eid, ename in rep_res.all():
+            if cid and ename:
+                replied_map.setdefault(cid, []).append((eid, ename))
+
     items = []
     for letter in letters:
         data = DevLetterRead.model_validate(letter)
-        if letter.employee_id:
-            data.employee_name = emp_map.get(letter.employee_id)
+        if letter.employee_id and letter.employee_id in emp_map:
+            data.employee_name, data.employee_position = emp_map[letter.employee_id]
         if letter.company_id:
             data.company_name = comp_map.get(letter.company_id)
+            if not letter.is_sent:
+                cd_info = cooldown_map.get(letter.company_id)
+                if cd_info and cd_info[1] != letter.employee_id:
+                    who = cd_info[2] or "同事"
+                    data.company_cooldown_warning = f"同企业「{who}」近 {settings.smtp_company_cooldown_days} 天内已发信"
+                replied_others = [name for eid, name in replied_map.get(letter.company_id, []) if eid != letter.employee_id]
+                if replied_others:
+                    data.company_replied_warning = f"同企业「{', '.join(replied_others[:2])}」已进入跟进/合作，建议确认是否暂停"
         items.append(data)
 
     return items
 
 
+@router.post("/batch-update")
+async def batch_update_dev_letters(
+    body: DevLetterBatchUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Batch update queue_status, priority, or scheduled_for for multiple outreach items."""
+    values: dict = {}
+    if body.queue_status is not None:
+        values["queue_status"] = body.queue_status
+    if body.priority is not None:
+        values["priority"] = body.priority
+    if body.scheduled_for is not None:
+        values["scheduled_for"] = body.scheduled_for
+    if not values:
+        raise HTTPException(status_code=400, detail="请至少提供一个要更新的字段")
+    values["updated_at"] = datetime.utcnow()
+    result = await db.execute(
+        update(DevLetter).where(DevLetter.id.in_(body.ids)).values(**values)
+    )
+    return {"success": True, "updated": result.rowcount}
+
+
+@router.post("/batch-delete")
+async def batch_delete_dev_letters(
+    body: DevLetterBatchDelete,
+    db: AsyncSession = Depends(get_db),
+):
+    """Batch delete outreach queue / draft items."""
+    result = await db.execute(delete(DevLetter).where(DevLetter.id.in_(body.ids)))
+    return {"success": True, "deleted": result.rowcount}
+
+
 @router.post("/", response_model=DevLetterRead, status_code=201)
 async def create_dev_letter(body: DevLetterCreate, db: AsyncSession = Depends(get_db)):
-    """Manually create a development letter (supports draft or immediately marked as sent)."""
+    """Create a development letter (supports draft, planned queue placeholder, ready queue item, or sent)."""
     logger.info(
-        "create_dev_letter: employee_id=%s company_id=%s is_sent=%s step=%s subject_len=%s content_len=%s",
-        body.employee_id, body.company_id, body.is_sent, body.step,
-        len(body.subject or ""), len(body.content or ""),
+        "create_dev_letter: employee_id=%s company_id=%s queue_status=%s is_sent=%s step=%s",
+        body.employee_id, body.company_id, body.queue_status, body.is_sent, body.step,
     )
     payload = body.model_dump()
     is_sent = payload.get("is_sent", False)
     if is_sent:
         payload["sent_at"] = datetime.utcnow()
         payload["progress"] = "sent"
+        payload["queue_status"] = "sent"
     letter = DevLetter(**payload)
     db.add(letter)
     await db.flush()
@@ -516,7 +682,7 @@ async def create_dev_letter(body: DevLetterCreate, db: AsyncSession = Depends(ge
 
     if is_sent:
         await _sync_employee_on_sent(db, letter.employee_id, letter.step)
-    elif letter.employee_id and letter.step:
+    elif letter.employee_id and letter.step and letter.queue_status not in ("planned", "paused"):
         emp = await db.get(Employee, letter.employee_id)
         if emp and letter.step > (emp.letter_step or 0):
             emp.letter_step = letter.step
@@ -530,7 +696,7 @@ async def update_dev_letter(
     body: DevLetterUpdate,
     db: AsyncSession = Depends(get_db),
 ):
-    """Update a development letter (including marking as sent)."""
+    """Update a development letter / queue item (content, schedule, priority, angle, status, or mark sent)."""
     letter = await db.get(DevLetter, letter_id)
     if not letter:
         raise HTTPException(status_code=404, detail="Letter not found")
@@ -547,6 +713,7 @@ async def update_dev_letter(
             letter.send_method = "manual"
         if letter.progress == "draft":
             letter.progress = "sent"
+        letter.queue_status = "sent"
         await _sync_employee_on_sent(db, letter.employee_id, letter.step)
 
     await db.flush()

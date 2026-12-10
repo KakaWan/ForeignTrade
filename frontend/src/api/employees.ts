@@ -29,7 +29,7 @@ export const employeeApi = {
   create: (data: EmployeeCreate, checkDup = true) =>
     api.post<Employee>('/employees/', data, { params: { check_dup: checkDup } }).then((r) => r.data),
 
-  update: (id: number, data: Partial<EmployeeCreate>) =>
+  update: (id: number, data: Partial<EmployeeCreate> & { contact_status?: string; letter_step?: number; status?: string; is_favorite?: boolean; is_blacklisted?: boolean }) =>
     api.put<Employee>(`/employees/${id}`, data).then((r) => r.data),
 
   delete: (id: number) =>
@@ -54,5 +54,5 @@ export const employeeApi = {
     api.get<UpcomingBirthday[]>('/employees/upcoming-birthdays', { params: { days } }).then((r) => r.data),
 
   frequentValues: () =>
-    api.get<{ positions: string[]; departments: string[]; seniorities: string[] }>('/employees/frequent-values').then((r) => r.data),
+    api.get<{ positions: string[] }>('/employees/frequent-values').then((r) => r.data),
 };

@@ -14,6 +14,7 @@ import {
   DesktopOutlined, MobileOutlined, EditOutlined, ExperimentOutlined,
   CheckCircleOutlined, WarningOutlined, CloseCircleOutlined, SettingOutlined,
   IdcardOutlined, CodeOutlined, MailOutlined, FileTextOutlined, ThunderboltOutlined,
+  ScheduleOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { devLetterApi } from '../api/devLetters';
@@ -83,8 +84,10 @@ export interface EmailComposerProps {
   language: string;
   templateName?: string;
   templates?: LetterTemplate[];
+  outreachAngle?: string;
   onTemplatesChanged?: () => void;
   onProfileChanged?: () => void;
+  onOpenQueueModal?: () => void;
   settings: AppSettings | null;
   quota: SendQuotaStatus | null;
   onRefreshQuota: () => void;
@@ -112,8 +115,10 @@ export default function EmailComposer({
   language,
   templateName,
   templates = [],
+  outreachAngle,
   onTemplatesChanged,
   onProfileChanged,
+  onOpenQueueModal,
   settings,
   quota,
   onRefreshQuota,
@@ -202,6 +207,8 @@ export default function EmailComposer({
           content: resolvedContent,
           body_html: resolvedHtml || undefined,
           to_email: recipientEmail || undefined,
+          company_id: selectedCompany?.id,
+          employee_id: selectedEmployee?.id,
           append_opt_out: appendOptOut,
         });
         setSpamCheck(res);
@@ -212,7 +219,7 @@ export default function EmailComposer({
       }
     }, 550);
     return () => clearTimeout(timer);
-  }, [resolvedSubject, resolvedContent, resolvedHtml, recipientEmail, appendOptOut]);
+  }, [resolvedSubject, resolvedContent, resolvedHtml, recipientEmail, selectedCompany?.id, selectedEmployee?.id, appendOptOut]);
 
   // Candidate recipient emails from selected employee + company
   const recipientOptions = useMemo(() => {
@@ -700,6 +707,25 @@ export default function EmailComposer({
         />
       </div>
 
+      {/* Optional per-contact Outreach Angle memo banner */}
+      {outreachAngle && (
+        <div
+          style={{
+            padding: '6px 16px',
+            background: '#eff6ff',
+            borderBottom: `1px solid ${colors.hairline}`,
+            fontSize: 12,
+            color: '#1d4ed8',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <ScheduleOutlined />
+          <span><strong>{t('当前联系人切入角度备忘')}：</strong>{outreachAngle}</span>
+        </div>
+      )}
+
       {/* Email Header Fields (From / To / CC / BCC / Subject) */}
       <div style={{ padding: '10px 16px', borderBottom: `1px solid ${colors.hairline}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
         {/* From */}
@@ -1056,6 +1082,17 @@ export default function EmailComposer({
           >
             {t('保存草稿')}
           </Button>
+          {onOpenQueueModal && (
+            <Tooltip title={t('将当前专属邮件加入外联待发队列，自动按同企业冷却期错峰排期')}>
+              <Button
+                size="small"
+                icon={<ScheduleOutlined style={{ color: '#4f46e5' }} />}
+                onClick={onOpenQueueModal}
+              >
+                {t('加入待发队列')}
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip title={t('将当前编辑器内容（含通配符与主题）保存为可复用邮件模板')}>
             <Button
               size="small"

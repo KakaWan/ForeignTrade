@@ -94,8 +94,9 @@ async def list_companies(
     product_ids: Optional[list[int]] = Query(None, description="按主营产品/业务筛选，命中任意一个即算"),
     search: Optional[str] = None,
     is_favorite: Optional[bool] = None,
+    priority: Optional[int] = Query(None, ge=0, le=4, description="按企业重要程度/业务契合度筛选 (0-4)"),
     status: Optional[str] = None,
-    sort_by: str = Query("created_at", pattern="^(name|country|industry|created_at|updated_at)$"),
+    sort_by: str = Query("created_at", pattern="^(name|country|industry|priority|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -110,6 +111,8 @@ async def list_companies(
         conditions.append(product_match(product_ids))
     if is_favorite is not None:
         conditions.append(Company.is_favorite == is_favorite)
+    if priority is not None:
+        conditions.append(Company.priority == priority)
     if status:
         conditions.append(Company.status == status)
     if search and search.strip():
@@ -453,5 +456,23 @@ async def batch_favorite_companies(
         raise HTTPException(status_code=400, detail="ids 不能为空")
     result = await db.execute(
         update(Company).where(Company.id.in_(ids)).values(is_favorite=favorite)
+    )
+    return {"success": True, "updated": result.rowcount}
+
+
+@router.post("/batch/priority", status_code=200)
+async def batch_priority_companies(
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Batch set priority (business-fit tier 0-4) for companies."""
+    ids = body.get("ids", [])
+    priority = body.get("priority", 0)
+    if not ids:
+        raise HTTPException(status_code=400, detail="ids 不能为空")
+    if not isinstance(priority, int) or priority < 0 or priority > 4:
+        raise HTTPException(status_code=400, detail="priority 必须是 0 到 4 之间的整数")
+    result = await db.execute(
+        update(Company).where(Company.id.in_(ids)).values(priority=priority)
     )
     return {"success": True, "updated": result.rowcount}

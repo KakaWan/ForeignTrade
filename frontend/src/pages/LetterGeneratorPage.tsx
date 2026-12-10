@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Collapse, Divider, Form, Input, Modal,
+  Alert, Badge, Button, Card, Col, Collapse, Divider, Dropdown, Form, Input, Modal,
   Popconfirm, Row, Segmented, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography, message,
 } from 'antd';
 import {
   CalendarOutlined, CheckCircleOutlined, CopyOutlined,
   DeleteOutlined, EditOutlined, EyeOutlined, FileTextOutlined, HistoryOutlined,
-  MailOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined,
-  RobotOutlined, SaveOutlined, SendOutlined, SettingOutlined, ShopOutlined,
+  MailOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, QuestionCircleOutlined,
+  ReloadOutlined, RobotOutlined, SaveOutlined, ScheduleOutlined, SendOutlined,
+  SettingOutlined, ShopOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate } from 'react-router-dom';
@@ -20,33 +21,26 @@ import { employeeApi } from '../api/employees';
 import { devLetterApi } from '../api/devLetters';
 import type {
   Company, ContactStatus, DevLetter, Employee, LetterTemplate,
-  PreviewSegment, SendQuotaStatus, SenderProfile,
+  PreviewSegment, QueueStatus, SendQuotaStatus, SenderProfile,
 } from '../types';
 import { CONTACT_STATUS_CONFIG, LETTER_STEPS } from '../types';
 import { useAppStore } from '../store/useAppStore';
-import { formatDateTime } from '../utils/date';
+import { formatDateTime, parseServerTime } from '../utils/date';
 import { useI18n } from '../i18n';
 import EmailComposer, { plainTextToEmailHtml, splitSubjectAndBody } from '../components/EmailComposer';
 import QuickFollowUpModal from '../components/QuickFollowUpModal';
 import TemplateEditorModal from '../components/TemplateEditorModal';
+import OutreachQueueModal from '../components/OutreachQueueModal';
 import { buildWildcardMap, renderPreviewSegments } from '../utils/wildcards';
+import dayjs from 'dayjs';
+import { LETTER_LANGUAGE_OPTIONS, STEP_COLORS } from '../constants';
+import { pickBestEmail } from '../utils/employeeHelpers';
 
 const { Text, Paragraph } = Typography;
 
 const DEFAULT_PROMPT_EN = 'You are a professional foreign-trade business email assistant. Fill only the sections marked for AI generation in the template. Keep the language natural, professional, and targeted. Do not modify any other text. Do not add a subject line or signature unless the template already includes one.';
 
-const LETTER_LANGUAGES = [
-  { value: 'en', label: 'English (英语)' },
-  { value: 'de', label: 'Deutsch (德语)' },
-  { value: 'fr', label: 'Français (法语)' },
-  { value: 'es', label: 'Español (西班牙语)' },
-  { value: 'it', label: 'Italiano (意大利语)' },
-  { value: 'pt', label: 'Português (葡萄牙语)' },
-  { value: 'nl', label: 'Nederlands (荷兰语)' },
-  { value: 'ru', label: 'Русский (俄语)' },
-  { value: 'ja', label: '日本語 (日语)' },
-  { value: 'zh', label: '中文' },
-];
+const LETTER_LANGUAGES = LETTER_LANGUAGE_OPTIONS.map(({ value, label }) => ({ value, label }));
 
 const WILDCARD_FIELDS = [
   { category: '客户员工', fields: [
@@ -75,19 +69,10 @@ const WILDCARD_FIELDS = [
   ]},
 ];
 
-const STEP_COLORS = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#f59e0b', '#6b7280'];
-
-/** Pick best default recipient email for an employee (primary → valid → likely_valid → personal → company open). */
+/** Pick best default recipient email for an employee (reuses pickBestEmail, falls back to company open_email). */
 function pickBestRecipientEmail(emp?: Employee | null, comp?: Company | null): string {
-  if (emp?.emails?.length) {
-    const sorted = [...emp.emails].sort((a, b) => {
-      if (a.is_primary !== b.is_primary) return a.is_primary ? -1 : 1;
-      const rank = (s: string) => (s === 'valid' ? 0 : s === 'likely_valid' ? 1 : 2);
-      return rank(a.verification_status) - rank(b.verification_status);
-    });
-    if (sorted[0]?.email) return sorted[0].email;
-  }
-  if (emp?.personal_email) return emp.personal_email;
+  const empEmail = emp ? pickBestEmail(emp) : '';
+  if (empEmail) return empEmail;
   if (comp?.open_email) {
     const first = comp.open_email.split(/[,;\s]+/).find((s) => s.includes('@'));
     if (first) return first;
@@ -141,7 +126,7 @@ export default function LetterGeneratorPage() {
   const {
     selectedProfileId, selectedCompanyId, selectedEmployeeId,
     currentStep, composeMode, language, subject, recipientEmail, cc, bcc, bodyHtml,
-    activeLetterId, templateContent, systemPrompt, generatedContent, generating,
+    outreachAngle, activeLetterId, templateContent, systemPrompt, generatedContent, generating,
     generateError, letterHistory, historyLoading, activeTab,
     employeeDrafts, employeeSteps,
   } = letterGen;
@@ -151,6 +136,12 @@ export default function LetterGeneratorPage() {
   const [allDrafts, setAllDrafts] = useState<DevLetter[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [draftSearch, setDraftSearch] = useState('');
+  const [queueFilter, setQueueFilter] = useState<'all' | 'ready' | 'planned' | 'queued' | 'paused' | 'draft'>('all');
+  const [priorityFilter, setPriorityFilter] = useState<number | undefined>(undefined);
+  const [selectedQueueKeys, setSelectedQueueKeys] = useState<number[]>([]);
+  const [queueModalOpen, setQueueModalOpen] = useState(false);
+  const [editingQueueItem, setEditingQueueItem] = useState<DevLetter | null>(null);
+  const [queueModalFromComposer, setQueueModalFromComposer] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
@@ -372,12 +363,16 @@ export default function LetterGeneratorPage() {
     }
     setLetterGen({ generating: true, generateError: '' });
     try {
+      // Automatically feed this contact's outreachAngle memo into AI prompt so multi-contact emails stay differentiated
+      const effectivePrompt = outreachAngle
+        ? `${systemPrompt || ''}\n\n[针对该联系人的专属切入角度要求]：${outreachAngle}`.trim()
+        : (systemPrompt || undefined);
       const raw = await devLetterApi.generate({
         employee_id: selectedEmployeeId,
         company_id: selectedCompanyId,
         sender_profile_id: selectedProfileId,
         template_content: templateContent,
-        custom_prompt: systemPrompt || undefined,
+        custom_prompt: effectivePrompt,
         step: currentStep,
         language,
       });
@@ -466,14 +461,15 @@ export default function LetterGeneratorPage() {
       recipientEmail: letter.recipient_email || recipientEmail,
       cc: letter.cc || '',
       bcc: letter.bcc || '',
-      generatedContent: letter.content,
-      bodyHtml: letter.body_html || plainTextToEmailHtml(letter.content),
+      generatedContent: letter.content || '',
+      bodyHtml: letter.body_html || (letter.content ? plainTextToEmailHtml(letter.content) : ''),
+      outreachAngle: letter.outreach_angle || '',
       activeLetterId: letter.id,
       currentStep: letter.step || currentStep,
       language: letter.language || language,
     });
     setViewLetter(null);
-    message.info(t('已载入编辑器，可修改后重新保存或发送'));
+    message.info(letter.content ? t('已载入编辑器，可修改后保存或发送') : t('已载入该外联计划，请撰写专属邮件内容'));
   };
 
   const handleMarkHistorySent = async (letter: DevLetter) => {
@@ -507,11 +503,25 @@ export default function LetterGeneratorPage() {
       await devLetterApi.delete(id);
       setLetterGen({ letterHistory: letterHistory.filter((l) => l.id !== id) });
       setAllDrafts((prev) => prev.filter((d) => d.id !== id));
+      setSelectedQueueKeys((prev) => prev.filter((k) => k !== id));
       if (viewLetter?.id === id) setViewLetter(null);
       if (activeLetterId === id) setLetterGen({ activeLetterId: undefined });
       message.success(t('已删除'));
     } catch {
       message.error(t('删除失败'));
+    }
+  };
+
+  const handleToggleQueuePause = async (item: DevLetter) => {
+    const nextStatus: QueueStatus = item.queue_status === 'paused'
+      ? (item.content?.trim() ? 'queued' : 'planned')
+      : 'paused';
+    try {
+      await devLetterApi.update(item.id, { queue_status: nextStatus });
+      message.success(nextStatus === 'paused' ? t('已暂停该外联计划') : t('已恢复外联计划'));
+      loadDrafts();
+    } catch {
+      message.error(t('状态更新失败'));
     }
   };
 
@@ -983,8 +993,15 @@ export default function LetterGeneratorPage() {
             language={language}
             templateName={templates.find((tpl) => tpl.step === currentStep)?.name}
             templates={templates}
+            outreachAngle={outreachAngle}
             onTemplatesChanged={loadTemplates}
             onProfileChanged={loadProfiles}
+            onOpenQueueModal={() => {
+              const existing = allDrafts.find((d) => d.id === activeLetterId) || null;
+              setEditingQueueItem(existing);
+              setQueueModalFromComposer(true);
+              setQueueModalOpen(true);
+            }}
             settings={appSettings}
             quota={quota}
             onRefreshQuota={refreshQuota}
@@ -1203,64 +1220,167 @@ export default function LetterGeneratorPage() {
     },
   ];
 
+  const isItemReadyToday = (d: DevLetter) => {
+    if (d.queue_status !== 'queued' || !d.content?.trim()) return false;
+    if (d.company_cooldown_warning) return false;
+    if (!d.scheduled_for) return true;
+    const dt = parseServerTime(d.scheduled_for);
+    return !dt || !dt.isAfter(dayjs().endOf('day'));
+  };
+
+  const queueCounts = useMemo(() => ({
+    all: allDrafts.length,
+    ready: allDrafts.filter(isItemReadyToday).length,
+    planned: allDrafts.filter((d) => d.queue_status === 'planned').length,
+    queued: allDrafts.filter((d) => d.queue_status === 'queued').length,
+    paused: allDrafts.filter((d) => d.queue_status === 'paused').length,
+    draft: allDrafts.filter((d) => !d.queue_status || d.queue_status === 'draft').length,
+  }), [allDrafts]);
+
   const filteredDrafts = useMemo(() => {
-    if (!draftSearch.trim()) return allDrafts;
-    const q = draftSearch.trim().toLowerCase();
-    return allDrafts.filter((d) =>
-      (d.subject || '').toLowerCase().includes(q)
-      || (d.content || '').toLowerCase().includes(q)
-      || (d.company_name || '').toLowerCase().includes(q)
-      || (d.employee_name || '').toLowerCase().includes(q)
-      || (d.recipient_email || '').toLowerCase().includes(q),
-    );
-  }, [allDrafts, draftSearch]);
+    return allDrafts.filter((d) => {
+      if (queueFilter === 'ready' && !isItemReadyToday(d)) return false;
+      if (queueFilter === 'planned' && d.queue_status !== 'planned') return false;
+      if (queueFilter === 'queued' && d.queue_status !== 'queued') return false;
+      if (queueFilter === 'paused' && d.queue_status !== 'paused') return false;
+      if (queueFilter === 'draft' && d.queue_status && d.queue_status !== 'draft') return false;
+      if (priorityFilter && d.priority !== priorityFilter) return false;
+      if (draftSearch.trim()) {
+        const q = draftSearch.trim().toLowerCase();
+        const hit = (d.subject || '').toLowerCase().includes(q)
+          || (d.content || '').toLowerCase().includes(q)
+          || (d.outreach_angle || '').toLowerCase().includes(q)
+          || (d.company_name || '').toLowerCase().includes(q)
+          || (d.employee_name || '').toLowerCase().includes(q)
+          || (d.employee_position || '').toLowerCase().includes(q)
+          || (d.recipient_email || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [allDrafts, queueFilter, priorityFilter, draftSearch]);
+
+  const PRIORITY_META: Record<number, { color: string; label: string }> = {
+    1: { color: 'red', label: '高' },
+    2: { color: 'blue', label: '中' },
+    3: { color: 'default', label: '低' },
+  };
+
+  const QUEUE_STATUS_META: Record<string, { color: string; label: string }> = {
+    planned: { color: 'purple', label: '待撰写' },
+    queued: { color: 'green', label: '待发送' },
+    paused: { color: 'orange', label: '已暂停' },
+    draft: { color: 'default', label: '草稿' },
+  };
 
   const draftColumns: ColumnsType<DevLetter> = [
     {
-      title: t('步骤'), dataIndex: 'step', key: 'step', width: 85, align: 'center',
-      render: (step: number | null) => step
-        ? <Tag color={STEP_COLORS[step - 1]}>{t('第 {step} 封', { step })}</Tag>
-        : <Tag>{t('自定义')}</Tag>,
+      title: t('优先级'), dataIndex: 'priority', key: 'priority', width: 68, align: 'center',
+      render: (p: number) => {
+        const meta = PRIORITY_META[p] || PRIORITY_META[2];
+        return <Tag color={meta.color} style={{ margin: 0, fontSize: 11 }}>{t(meta.label)}</Tag>;
+      },
     },
     {
-      title: t('主题 / 正文预览'), key: 'subject', ellipsis: true,
-      render: (_: unknown, r: DevLetter) => (
-        <div>
-          <Text strong style={{ fontSize: 13 }}>{r.subject || t('（无主题）')}</Text>
-          <div style={{ fontSize: 12, color: '#64748b' }}>
-            {r.content.slice(0, 80)}{r.content.length > 80 ? '…' : ''}
-          </div>
-        </div>
-      ),
+      title: t('队列状态'), dataIndex: 'queue_status', key: 'queue_status', width: 105, align: 'center',
+      render: (s: string, r: DevLetter) => {
+        const meta = QUEUE_STATUS_META[s] || QUEUE_STATUS_META.draft;
+        return (
+          <Space direction="vertical" size={2} align="center">
+            <Tag color={meta.color} style={{ margin: 0, fontSize: 11 }}>{t(meta.label)}</Tag>
+            {r.step ? <Tag color={STEP_COLORS[r.step - 1]} style={{ margin: 0, fontSize: 10 }}>{t('第 {step} 封', { step: r.step })}</Tag> : null}
+          </Space>
+        );
+      },
     },
     {
-      title: t('关联客户'), key: 'customer', width: 200, ellipsis: true,
+      title: t('计划日期'), dataIndex: 'scheduled_for', key: 'scheduled_for', width: 112,
+      render: (v?: string) => {
+        if (!v) return <Text type="secondary" style={{ fontSize: 12 }}>{t('未排期')}</Text>;
+        const dt = parseServerTime(v);
+        if (!dt) return <Text type="secondary">-</Text>;
+        const isDue = !dt.isAfter(dayjs().endOf('day'));
+        return (
+          <Text style={{ fontSize: 12, color: isDue ? '#16a34a' : '#64748b', fontWeight: isDue ? 600 : 400 }}>
+            {dt.format('MM-DD HH:mm')}
+          </Text>
+        );
+      },
+    },
+    {
+      title: t('目标客户与切入角度'), key: 'customer', width: 220,
       render: (_: unknown, r: DevLetter) => (
         <div style={{ fontSize: 12 }}>
-          <div>{r.company_name || <Text type="secondary">-</Text>}</div>
-          {r.employee_name && <Text type="secondary" style={{ fontSize: 11 }}>{r.employee_name}</Text>}
+          <div style={{ fontWeight: 600 }}>{r.company_name || <Text type="secondary">-</Text>}</div>
+          <div style={{ color: '#475569' }}>
+            {r.employee_name || '-'}
+            {r.employee_position ? ` · ${r.employee_position}` : ''}
+          </div>
+          {r.outreach_angle && (
+            <div style={{ fontSize: 11, color: '#2563eb', marginTop: 2 }}>
+              {t('角度')}: {r.outreach_angle}
+            </div>
+          )}
+          {r.company_cooldown_warning && (
+            <Tag icon={<WarningOutlined />} color="orange" style={{ marginTop: 4, fontSize: 10, whiteSpace: 'normal' }}>
+              {r.company_cooldown_warning}
+            </Tag>
+          )}
+          {r.company_replied_warning && (
+            <Tag icon={<WarningOutlined />} color="red" style={{ marginTop: 4, fontSize: 10, whiteSpace: 'normal' }}>
+              {r.company_replied_warning}
+            </Tag>
+          )}
         </div>
       ),
     },
     {
-      title: t('收件邮箱'), dataIndex: 'recipient_email', key: 'recipient_email', width: 190, ellipsis: true,
-      render: (v?: string) => v ? <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{v}</Text> : <Text type="secondary">-</Text>,
-    },
-    {
-      title: t('更新时间'), dataIndex: 'updated_at', key: 'updated_at', width: 140,
-      render: (v: string) => <Text type="secondary" style={{ fontSize: 12 }}>{formatDateTime(v)}</Text>,
-    },
-    {
-      title: t('操作'), key: 'actions', width: 230, align: 'center',
+      title: t('主题 / 正文内容'), key: 'subject', ellipsis: true,
       render: (_: unknown, r: DevLetter) => (
-        <Space size={4}>
+        <div>
+          <Text strong style={{ fontSize: 13 }}>{r.subject || t('（未设主题）')}</Text>
+          <div style={{ fontSize: 12, color: r.content?.trim() ? '#64748b' : '#9333ea' }}>
+            {r.content?.trim()
+              ? `${r.content.slice(0, 80)}${r.content.length > 80 ? '…' : ''}`
+              : t('尚未撰写专属正文，点击右侧「去撰写」开始')}
+          </div>
+          {r.recipient_email && (
+            <Text type="secondary" style={{ fontFamily: 'monospace', fontSize: 11 }}>To: {r.recipient_email}</Text>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: t('操作'), key: 'actions', width: 260, align: 'center', fixed: 'right',
+      render: (_: unknown, r: DevLetter) => (
+        <Space size={4} wrap>
           <Button size="small" type="primary" ghost icon={<EditOutlined />} onClick={() => handleLoadHistoryIntoComposer(r)}>
-            {t('继续编辑')}
+            {r.content?.trim() ? t('撰写/发送') : t('去撰写')}
           </Button>
-          <Button size="small" icon={<CheckCircleOutlined />} onClick={() => handleMarkHistorySent(r)}>
-            {t('标已发')}
-          </Button>
-          <Popconfirm title={t('确定删除该草稿？')} onConfirm={() => handleDeleteLetter(r.id)}>
+          <Tooltip title={t('编辑排期 / 优先级 / 切入角度')}>
+            <Button
+              size="small"
+              icon={<ScheduleOutlined />}
+              onClick={() => {
+                setEditingQueueItem(r);
+                setQueueModalFromComposer(false);
+                setQueueModalOpen(true);
+              }}
+            />
+          </Tooltip>
+          <Tooltip title={r.queue_status === 'paused' ? t('恢复队列') : t('暂停该项')}>
+            <Button
+              size="small"
+              icon={r.queue_status === 'paused' ? <PlayCircleOutlined style={{ color: '#16a34a' }} /> : <PauseCircleOutlined style={{ color: '#d97706' }} />}
+              onClick={() => handleToggleQueuePause(r)}
+            />
+          </Tooltip>
+          {r.content?.trim() && (
+            <Tooltip title={t('标记已发送')}>
+              <Button size="small" icon={<CheckCircleOutlined style={{ color: '#16a34a' }} />} onClick={() => handleMarkHistorySent(r)} />
+            </Tooltip>
+          )}
+          <Popconfirm title={t('确定删除该外联记录？')} onConfirm={() => handleDeleteLetter(r.id)}>
             <Button size="small" danger icon={<DeleteOutlined />} />
           </Popconfirm>
         </Space>
@@ -1287,28 +1407,126 @@ export default function LetterGeneratorPage() {
             key: 'drafts',
             label: (
               <Space size={6}>
-                <MailOutlined />
-                <span>{t('草稿箱')}</span>
-                {allDrafts.length > 0 && <Tag style={{ margin: 0, fontSize: 11 }}>{allDrafts.length}</Tag>}
+                <ScheduleOutlined />
+                <span>{t('外联队列与草稿')}</span>
+                {queueCounts.ready > 0 ? (
+                  <Badge count={queueCounts.ready} size="small" style={{ backgroundColor: '#16a34a' }} />
+                ) : allDrafts.length > 0 ? (
+                  <Tag style={{ margin: 0, fontSize: 11 }}>{allDrafts.length}</Tag>
+                ) : null}
               </Space>
             ),
             children: (
               <Card
-                title={t('邮件草稿管理')}
+                title={
+                  <Space size={10} wrap>
+                    <span>{t('多点外联队列与草稿管理')}</span>
+                    <Segmented
+                      size="small"
+                      value={queueFilter}
+                      onChange={(v) => setQueueFilter(v as typeof queueFilter)}
+                      options={[
+                        { label: `${t('全部')} (${queueCounts.all})`, value: 'all' },
+                        { label: `${t('今日可发')} (${queueCounts.ready})`, value: 'ready' },
+                        { label: `${t('待撰写')} (${queueCounts.planned})`, value: 'planned' },
+                        { label: `${t('待发送')} (${queueCounts.queued})`, value: 'queued' },
+                        { label: `${t('已暂停')} (${queueCounts.paused})`, value: 'paused' },
+                        { label: `${t('普通草稿')} (${queueCounts.draft})`, value: 'draft' },
+                      ]}
+                    />
+                  </Space>
+                }
                 size="small"
                 style={{ borderRadius: 10 }}
                 extra={
-                  <Space size={8}>
+                  <Space size={8} wrap>
+                    {selectedQueueKeys.length > 0 && (
+                      <>
+                        <Text type="secondary" style={{ fontSize: 12 }}>{t('已选 {count} 项', { count: selectedQueueKeys.length })}</Text>
+                        <Dropdown
+                          menu={{
+                            items: [
+                              {
+                                key: 'pause', icon: <PauseCircleOutlined />, label: t('批量暂停'),
+                                onClick: async () => {
+                                  await devLetterApi.batchUpdate({ ids: selectedQueueKeys, queue_status: 'paused' });
+                                  message.success(t('已批量暂停'));
+                                  setSelectedQueueKeys([]);
+                                  loadDrafts();
+                                },
+                              },
+                              {
+                                key: 'queue', icon: <PlayCircleOutlined />, label: t('批量恢复待发送'),
+                                onClick: async () => {
+                                  await devLetterApi.batchUpdate({ ids: selectedQueueKeys, queue_status: 'queued' });
+                                  message.success(t('已批量恢复待发送'));
+                                  setSelectedQueueKeys([]);
+                                  loadDrafts();
+                                },
+                              },
+                              {
+                                key: 'p1', label: t('批量设为高优先级'),
+                                onClick: async () => {
+                                  await devLetterApi.batchUpdate({ ids: selectedQueueKeys, priority: 1 });
+                                  message.success(t('已更新优先级'));
+                                  setSelectedQueueKeys([]);
+                                  loadDrafts();
+                                },
+                              },
+                            ],
+                          }}
+                          trigger={['click']}
+                        >
+                          <Button size="small">{t('批量操作')}</Button>
+                        </Dropdown>
+                        <Popconfirm
+                          title={t('确定批量删除选中的 {count} 项？', { count: selectedQueueKeys.length })}
+                          onConfirm={async () => {
+                            await devLetterApi.batchDelete(selectedQueueKeys);
+                            message.success(t('已批量删除'));
+                            setSelectedQueueKeys([]);
+                            loadDrafts();
+                          }}
+                        >
+                          <Button size="small" danger icon={<DeleteOutlined />}>{t('批量删除')}</Button>
+                        </Popconfirm>
+                      </>
+                    )}
+                    <Select
+                      size="small"
+                      allowClear
+                      placeholder={t('优先级')}
+                      style={{ width: 92 }}
+                      value={priorityFilter}
+                      onChange={setPriorityFilter}
+                      options={[
+                        { label: t('高优先级'), value: 1 },
+                        { label: t('中优先级'), value: 2 },
+                        { label: t('低优先级'), value: 3 },
+                      ]}
+                    />
                     <Input
                       size="small"
                       allowClear
-                      placeholder={t('搜索主题/客户/邮箱/正文')}
+                      placeholder={t('搜索企业/联系人/角度/主题')}
                       value={draftSearch}
                       onChange={(e) => setDraftSearch(e.target.value)}
-                      style={{ width: 220 }}
+                      style={{ width: 210 }}
                     />
                     <Button size="small" icon={<ReloadOutlined />} onClick={loadDrafts} loading={draftsLoading}>
                       {t('刷新')}
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onClick={() => {
+                        setEditingQueueItem(null);
+                        setQueueModalFromComposer(false);
+                        setQueueModalOpen(true);
+                      }}
+                    >
+                      {t('新建外联计划')}
                     </Button>
                   </Space>
                 }
@@ -1319,7 +1537,12 @@ export default function LetterGeneratorPage() {
                   rowKey="id"
                   loading={draftsLoading}
                   size="small"
-                  pagination={{ pageSize: 15, showTotal: (total) => t('共 {count} 份草稿', { count: total }) }}
+                  scroll={{ x: 960 }}
+                  rowSelection={{
+                    selectedRowKeys: selectedQueueKeys,
+                    onChange: (keys) => setSelectedQueueKeys(keys as number[]),
+                  }}
+                  pagination={{ pageSize: 15, showTotal: (total) => t('共 {count} 条', { count: total }) }}
                 />
               </Card>
             ),
@@ -1370,6 +1593,37 @@ export default function LetterGeneratorPage() {
         selectedCompany={selectedCompany}
         selectedEmployee={selectedEmployee}
         selectedProfile={selectedProfile}
+      />
+
+      {/* Multi-Contact Outreach Queue Create / Edit Modal */}
+      <OutreachQueueModal
+        open={queueModalOpen}
+        onClose={() => {
+          setQueueModalOpen(false);
+          setEditingQueueItem(null);
+          setQueueModalFromComposer(false);
+        }}
+        editingItem={editingQueueItem}
+        companyId={queueModalFromComposer ? selectedCompanyId : undefined}
+        companyName={queueModalFromComposer ? selectedCompany?.name : undefined}
+        employeeId={queueModalFromComposer ? selectedEmployeeId : undefined}
+        employeeName={queueModalFromComposer ? selectedEmployee?.full_name : undefined}
+        defaultRecipientEmail={queueModalFromComposer ? recipientEmail : undefined}
+        defaultSubject={queueModalFromComposer ? subject : undefined}
+        defaultContent={queueModalFromComposer ? generatedContent : undefined}
+        defaultBodyHtml={queueModalFromComposer ? bodyHtml : undefined}
+        defaultCc={queueModalFromComposer ? cc : undefined}
+        defaultBcc={queueModalFromComposer ? bcc : undefined}
+        defaultStep={queueModalFromComposer ? currentStep : undefined}
+        defaultLanguage={language}
+        defaultQueueStatus={queueModalFromComposer ? (generatedContent.trim() ? 'queued' : 'planned') : undefined}
+        onSuccess={(saved) => {
+          if (queueModalFromComposer) {
+            setLetterGen({ activeLetterId: saved.id, outreachAngle: saved.outreach_angle || '' });
+          }
+          loadDrafts();
+          reloadHistory();
+        }}
       />
 
       {/* Profile edit modal */}

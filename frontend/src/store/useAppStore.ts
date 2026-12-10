@@ -25,6 +25,7 @@ export interface LetterGenState {
   cc: string;
   bcc: string;
   bodyHtml: string;
+  outreachAngle: string;
   activeLetterId: number | undefined;
   templateContent: string;
   systemPrompt: string;
@@ -48,6 +49,7 @@ export interface PeoplePageState {
   countryFilter: string | undefined;
   /** 按所属企业的主营产品/业务筛选（产品 id 列表，命中任意一个即算） */
   productFilter: number[];
+  priorityFilter: number | undefined;
   showFavoritesOnly: boolean;
   contactStatusFilter: string | undefined;
   currentPage: number;
@@ -62,6 +64,7 @@ export interface CompaniesPageState {
   industryFilter: string | undefined;
   /** 按主营产品/业务筛选（产品 id 列表，命中任意一个即算） */
   productFilter: number[];
+  priorityFilter: number | undefined;
   showFavoritesOnly: boolean;
   currentPage: number;
   pageSize: number;
@@ -169,6 +172,7 @@ const defaultLetterGen: LetterGenState = {
   cc: '',
   bcc: '',
   bodyHtml: '',
+  outreachAngle: '',
   activeLetterId: undefined,
   templateContent: '',
   systemPrompt: '',
@@ -188,6 +192,7 @@ const defaultPeoplePage: PeoplePageState = {
   positionFilter: undefined,
   countryFilter: undefined,
   productFilter: [],
+  priorityFilter: undefined,
   showFavoritesOnly: false,
   contactStatusFilter: undefined,
   currentPage: 1,
@@ -199,6 +204,7 @@ const defaultCompaniesPage: CompaniesPageState = {
   searchText: '',
   industryFilter: undefined,
   productFilter: [],
+  priorityFilter: undefined,
   showFavoritesOnly: false,
   currentPage: 1,
   pageSize: 20,

@@ -79,3 +79,20 @@ export function mergeOptions(frequent: readonly string[], predefined: readonly s
   const rest = predefined.filter(v => !seen.has(v)).sort((a, b) => a.localeCompare(b, 'zh-Hans'));
   return [...frequent, ...rest];
 }
+
+/** Shared step badge colors (steps 1–6) used across Companies, People, and LetterGenerator pages. */
+export const STEP_COLORS = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#f59e0b', '#6b7280'] as const;
+
+/** Supported development letter languages (single source of truth). */
+export const LETTER_LANGUAGE_OPTIONS = [
+  { value: 'en', label: 'English (英语)', compact: '🇬🇧 English' },
+  { value: 'de', label: 'Deutsch (德语)', compact: '🇩🇪 Deutsch' },
+  { value: 'fr', label: 'Français (法语)', compact: '🇫🇷 Français' },
+  { value: 'es', label: 'Español (西班牙语)', compact: '🇪🇸 Español' },
+  { value: 'it', label: 'Italiano (意大利语)', compact: '🇮🇹 Italiano' },
+  { value: 'pt', label: 'Português (葡萄牙语)', compact: '🇵🇹 Português' },
+  { value: 'nl', label: 'Nederlands (荷兰语)', compact: '🇳🇱 Nederlands' },
+  { value: 'ru', label: 'Русский (俄语)', compact: '🇷🇺 Русский' },
+  { value: 'ja', label: '日本語 (日语)', compact: '🇯🇵 日本語' },
+  { value: 'zh', label: '中文', compact: '🇨🇳 中文' },
+] as const;

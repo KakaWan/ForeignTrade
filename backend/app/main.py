@@ -200,6 +200,9 @@ if _static_dir:
         candidate = os.path.normpath(os.path.join(_static_dir, full_path))
         if os.path.isfile(candidate) and candidate.startswith(os.path.normpath(_static_dir)):
             return FileResponse(candidate)
-        return FileResponse(os.path.join(_static_dir, "index.html"))
+        return FileResponse(
+            os.path.join(_static_dir, "index.html"),
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
     logger.info(f"Serving frontend SPA static files from: {_static_dir}")

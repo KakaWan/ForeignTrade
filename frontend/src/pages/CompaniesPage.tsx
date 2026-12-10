@@ -12,14 +12,17 @@ import {
 } from 'antd';
 import {
   PlusOutlined, SearchOutlined, StarOutlined, StarFilled,
-  DeleteOutlined, CopyOutlined, CheckOutlined, QuestionOutlined,
+  DeleteOutlined, CopyOutlined,
   MoreOutlined, BankOutlined, TeamOutlined, UserAddOutlined,
   DownloadOutlined, UploadOutlined, ExportOutlined, ReloadOutlined,
   ThunderboltOutlined, InfoCircleOutlined, UpOutlined, TagsOutlined,
-  MinusCircleOutlined, SendOutlined, CalendarOutlined, EditOutlined,
+  MinusCircleOutlined, SendOutlined, CalendarOutlined, EditOutlined, ScheduleOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import QuickFollowUpModal from '../components/QuickFollowUpModal';
+import OutreachQueueModal from '../components/OutreachQueueModal';
+import EmailVerifyIcon from '../components/EmailVerifyIcon';
+import EmployeeEditModal from '../components/EmployeeEditModal';
 import type { ColumnsType } from 'antd/es/table';
 import { companyApi } from '../api/companies';
 import { employeeApi } from '../api/employees';
@@ -32,74 +35,23 @@ import ProductSelect from '../components/ProductSelect';
 import { useAppStore } from '../store/useAppStore';
 import { useCachedData } from '../hooks/useCachedData';
 import ResizableTitle, { useResizableCols, useContainerWidth, FIT_SAFETY } from '../components/ResizableTitle';
-import { COUNTRIES, INDUSTRIES, mergeOptions } from '../constants';
+import { COUNTRIES, INDUSTRIES, STEP_COLORS, mergeOptions } from '../constants';
 import { ContactStatusTag, LetterStepTag } from '../components/ProgressTag';
-import { splitCountries } from '../types';
+import { splitCountries, COMPANY_PRIORITY_CONFIG, COMPANY_PRIORITY_OPTIONS } from '../types';
 import type { Company, Employee, EmailBrief, PaginatedResult, DevLetter, Product } from '../types';
 import { formatDate, formatDateTime } from '../utils/date';
+import { DEFAULT_EMAIL_COPY_FORMAT, formatEmailCopy } from '../utils/emailCopy';
+import { copyToClipboard, extractCompanyDomain, pickBestEmail } from '../utils/employeeHelpers';
 import { useI18n } from '../i18n';
 
 const { Text, Paragraph } = Typography;
 
-const STATUS_OPTIONS = [
-  { value: 'valid', label: '有效', color: '#16a34a' },
-  { value: 'likely_valid', label: '可能有效', color: '#2563eb' },
-  { value: 'unknown', label: '未知', color: '#94a3b8' },
-];
-
-function EmailVerifyIcon({ status, onStatusChange }: { status: string; onStatusChange?: (newStatus: string) => void }) {
-  const { t } = useI18n();
-  const icon = status === 'valid'
-    ? <CheckOutlined style={{ color: '#16a34a', fontSize: 13 }} />
-    : status === 'likely_valid'
-      ? <QuestionOutlined style={{ color: '#2563eb', fontSize: 12 }} />
-      : <QuestionOutlined style={{ color: '#94a3b8', fontSize: 12 }} />;
-
-  if (!onStatusChange) {
-    return <Tooltip title={t(STATUS_OPTIONS.find(o => o.value === status)?.label || '未知')}>{icon}</Tooltip>;
-  }
-
-  return (
-    <Dropdown
-      trigger={['click']}
-      menu={{
-        items: STATUS_OPTIONS.map(opt => ({
-          key: opt.value,
-          label: t(opt.label),
-          icon: status === opt.value ? <CheckOutlined style={{ color: opt.color }} /> : <span style={{ width: 14, display: 'inline-block' }} />,
-        })),
-        onClick: ({ key }) => { if (key !== status) onStatusChange(key); },
-        selectedKeys: [status],
-      }}
-    >
-      <Tooltip title={t('点击修改状态')}>
-        <span style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>{icon}</span>
-      </Tooltip>
-    </Dropdown>
-  );
-}
-
-/** Format an email address using the user's copy format template. */
-function formatEmailCopy(template: string, data: { company_name?: string; full_name: string; position?: string; email: string }): string {
-  let result = template;
-  result = result.replace(/\{company_name\}/g, data.company_name || '');
-  result = result.replace(/\{full_name\}/g, data.full_name || '');
-  result = result.replace(/\{position\}/g, data.position || '');
-  result = result.replace(/\{email\}/g, data.email);
-  result = result.replace(/-+(?=[\s,>])/g, '');
-  result = result.replace(/\s{2,}/g, ' ');
-  result = result.replace(/""\s/g, '');
-  result = result.replace(/"<\s/g, '<');
-  return result.trim();
-}
-
-const handleCopy = (text: string) => {
-  navigator.clipboard.writeText(text).then(() => message.success('已复制'));
-};
+const handleCopy = copyToClipboard;
 
 /** 企业主表格默认列宽（可拖拽调整，调整结果存在 store 中） */
 const COL_WIDTHS: Record<string, number> = {
   name: 200,
+  priority: 92,
   country: 110,
   industry: 130,
   products: 140,
@@ -114,6 +66,7 @@ const COL_WIDTHS: Record<string, number> = {
 /** 企业主表格各列最小宽度（小窗口下等比缩小后的下限） */
 const COL_MIN_WIDTHS: Record<string, number> = {
   name: 88,
+  priority: 64,
   country: 52,
   industry: 60,
   products: 64,
@@ -172,61 +125,8 @@ export default function CompaniesPage() {
   } | null>(null);
   const [sortBy, setSortBy] = useState<string>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  // Edit employee inside company drawer
+  // Edit employee inside company drawer (reuses shared EmployeeEditModal)
   const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
-  const [editEmpModalOpen, setEditEmpModalOpen] = useState(false);
-  const [editEmpSaving, setEditEmpSaving] = useState(false);
-  const [editEmpForm] = Form.useForm();
-
-  const openEditEmployee = async (emp: Employee) => {
-    let target = emp;
-    try {
-      target = await employeeApi.get(emp.id);
-    } catch { /* fallback */ }
-    setEditingEmp(target);
-    editEmpForm.setFieldsValue({
-      full_name: target.full_name,
-      position: target.position,
-      phone: target.phone,
-      whatsapp: target.whatsapp,
-      personal_email: target.personal_email,
-      linkedin: target.linkedin,
-      notes: target.notes,
-      birthday: target.birthday ? dayjs(target.birthday) : undefined,
-    });
-    setEditEmpModalOpen(true);
-  };
-
-  const handleSaveEditEmployee = async () => {
-    if (!editingEmp) return;
-    try {
-      const values = await editEmpForm.validateFields();
-      setEditEmpSaving(true);
-      await employeeApi.update(editingEmp.id, {
-        full_name: values.full_name,
-        position: values.position || null,
-        phone: values.phone || null,
-        whatsapp: values.whatsapp || null,
-        personal_email: values.personal_email || null,
-        linkedin: values.linkedin || null,
-        notes: values.notes || null,
-        birthday: values.birthday ? values.birthday.format('YYYY-MM-DD') : null,
-      } as Partial<Employee>);
-      message.success(t('员工信息已更新'));
-      setEditEmpModalOpen(false);
-      setEditingEmp(null);
-      if (detailCompany) {
-        const data = await employeeApi.list({ company_id: detailCompany.id, page_size: 100 });
-        setDetailEmployees(data.items);
-      }
-      invalidate(['employees', 'companies', 'dashboard']);
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error(t('保存员工信息失败'));
-    } finally {
-      setEditEmpSaving(false);
-    }
-  };
 
   const openWriteEmail = (comp: Company, emp?: Employee) => {
     setLetterGen({
@@ -238,15 +138,16 @@ export default function CompaniesPage() {
     navigate('/letter-generator');
   };
 
-  const emailCopyFormat = (settings as any)?.email_copy_format || '"{company_name} {full_name}-{position}" <{email}>';
+  const emailCopyFormat = (settings as any)?.email_copy_format || DEFAULT_EMAIL_COPY_FORMAT;
   const deduceTemplateGroup = (settings as any)?.email_deduce_template_group || 'standard';
   const deduceMode = (settings as any)?.email_deduce_mode || 'disabled';
 
   // ── Persisted filter state from store ──
-  const { searchText, industryFilter, productFilter, showFavoritesOnly, currentPage, pageSize } = companiesPage;
+  const { searchText, industryFilter, productFilter, priorityFilter, showFavoritesOnly, currentPage, pageSize } = companiesPage;
   const setSearchText = (v: string) => setCompaniesPage({ searchText: v, currentPage: 1 });
   const setIndustryFilter = (v: string | undefined) => setCompaniesPage({ industryFilter: v, currentPage: 1 });
   const setProductFilter = (v: number[]) => setCompaniesPage({ productFilter: v, currentPage: 1 });
+  const setPriorityFilter = (v: number | undefined) => setCompaniesPage({ priorityFilter: v, currentPage: 1 });
   const setShowFavoritesOnly = (v: boolean) => setCompaniesPage({ showFavoritesOnly: v, currentPage: 1 });
   const setCurrentPage = (v: number) => setCompaniesPage({ currentPage: v });
   const setPageSize = (v: number) => setCompaniesPage({ pageSize: v, currentPage: 1 });
@@ -267,7 +168,7 @@ export default function CompaniesPage() {
 
   // ── Cached companies data ──
   const productFilterKey = productFilter.join(',');
-  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${showFavoritesOnly}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
+  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${priorityFilter ?? ''}:${showFavoritesOnly}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
   const { data: companiesResult, loading, refresh: refreshCompanies } = useCachedData<PaginatedResult<Company>>(
     cacheKey,
     'companies',
@@ -277,11 +178,12 @@ export default function CompaniesPage() {
       search: debouncedSearch || undefined,
       industry: industryFilter,
       product_ids: productFilter.length ? productFilter : undefined,
+      priority: priorityFilter,
       is_favorite: showFavoritesOnly || undefined,
       sort_by: sortBy, sort_order: sortOrder,
     }),
     120_000,
-    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, showFavoritesOnly, currentPage, pageSize, sortBy, sortOrder],
+    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, priorityFilter, showFavoritesOnly, currentPage, pageSize, sortBy, sortOrder],
   );
   const companies = companiesResult ?? { items: [] as Company[], total: 0, page: 1, page_size: pageSize };
 
@@ -303,6 +205,13 @@ export default function CompaniesPage() {
   // Create modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createForm] = Form.useForm();
+  const [queueTarget, setQueueTarget] = useState<{
+    companyId?: number;
+    companyName?: string;
+    employeeId?: number;
+    employeeName?: string;
+    recipientEmail?: string;
+  } | null>(null);
 
   // Edit modal
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -427,9 +336,7 @@ export default function CompaniesPage() {
       // Manual deduction: if user toggled deduce ON in manual mode
       if (deduceMode === 'manual' && deduceEmail) {
         try {
-          const domain = detailCompany.domain || (() => {
-            try { return new URL(detailCompany.website!.startsWith('http') ? detailCompany.website! : `https://${detailCompany.website}`).hostname.replace('www.', ''); } catch { return ''; }
-          })();
+          const domain = extractCompanyDomain(detailCompany);
           if (domain) {
             message.loading({ content: '正在推导邮箱...', key: 'deduce', duration: 0 });
             await emailApi.deduce({ employee_id: employee.id, full_name: employee.full_name, domain, template_group: deduceTemplateGroup });
@@ -457,6 +364,7 @@ export default function CompaniesPage() {
     ...values,
     countries: (values.countries || []).join(', '),
     product_ids: values.product_ids || [],
+    priority: values.priority ?? 0,
   });
 
   /** 创建成功后统一收尾（关闭弹窗、刷新列表） */
@@ -524,6 +432,7 @@ export default function CompaniesPage() {
       // JSON 列可能是 null，Form.List 不接受 null
       social_links: company.social_links || [],
       product_ids: (company.products || []).map(p => p.id),
+      priority: company.priority ?? 0,
       notes: company.notes,
     });
     setEditModalOpen(true);
@@ -593,6 +502,66 @@ export default function CompaniesPage() {
           <CopyOutlined style={{ color: '#94a3b8', fontSize: 11, cursor: 'pointer' }} onClick={(ev) => { ev.stopPropagation(); handleCopy(name); }} />
         </Space>
       ),
+    },
+    {
+      title: t('重要程度'),
+      dataIndex: 'priority',
+      key: 'priority',
+      width: widths.priority,
+      onHeaderCell: resizeCell('priority'),
+      align: 'center',
+      sorter: true,
+      render: (priority: number = 0, record: Company) => {
+        const cfg = COMPANY_PRIORITY_CONFIG[priority] || COMPANY_PRIORITY_CONFIG[0];
+        return (
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              selectedKeys: [String(priority)],
+              items: COMPANY_PRIORITY_OPTIONS.map((opt) => ({
+                key: String(opt.value),
+                label: (
+                  <Space size={6}>
+                    <AntTag color={opt.value > 0 ? opt.color : undefined} style={{ margin: 0, fontSize: 11 }}>
+                      {t(opt.short)}
+                    </AntTag>
+                    <Text type="secondary" style={{ fontSize: 11 }}>{t(opt.desc)}</Text>
+                  </Space>
+                ),
+                onClick: async () => {
+                  if (opt.value === priority) return;
+                  try {
+                    await companyApi.update(record.id, { priority: opt.value });
+                    message.success(t('已更新重要程度'));
+                    refreshCompanies();
+                    if (detailCompany?.id === record.id) {
+                      setDetailCompany({ ...detailCompany, priority: opt.value });
+                    }
+                  } catch {
+                    message.error(t('更新失败'));
+                  }
+                },
+              })),
+            }}
+          >
+            <Tooltip title={t('点击快捷调整业务契合度')}>
+              <AntTag
+                color={priority > 0 ? cfg.color : undefined}
+                style={{
+                  cursor: 'pointer',
+                  marginInlineEnd: 0,
+                  fontSize: 11,
+                  color: priority === 0 ? '#94a3b8' : undefined,
+                  borderStyle: priority === 0 ? 'dashed' : 'solid',
+                }}
+                onClick={(ev) => ev.stopPropagation()}
+              >
+                {t(cfg.short)}
+              </AntTag>
+            </Tooltip>
+          </Dropdown>
+        );
+      },
     },
     {
       title: t('国家'),
@@ -754,6 +723,7 @@ export default function CompaniesPage() {
                   onOk: () => {
                     companyApi.delete(record.id, deleteEmployees).then(() => {
                       message.success(deleteEmployees ? t('企业及员工已删除') : t('企业已删除，员工信息已保留'));
+                      setSelectedRowKeys((prev) => prev.filter((k) => k !== record.id));
                       refreshCompanies();
                       invalidate(['employees', 'dashboard']);
                     });
@@ -806,6 +776,17 @@ export default function CompaniesPage() {
             placeholder={t('主营产品/业务')}
             style={{ width: 220 }}
           />
+          <Select
+            allowClear
+            placeholder={t('重要程度')}
+            value={priorityFilter}
+            onChange={v => setPriorityFilter(v)}
+            style={{ width: 132 }}
+            options={COMPANY_PRIORITY_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: t(opt.label),
+            }))}
+          />
           <Button
             type={showFavoritesOnly ? 'primary' : 'default'}
             icon={showFavoritesOnly ? <StarFilled style={{ color: '#f59e0b' }} /> : <StarOutlined />}
@@ -832,6 +813,29 @@ export default function CompaniesPage() {
                   message.success(t('已取消收藏 {count} 家企业', { count: selectedRowKeys.length }));
                   setSelectedRowKeys([]); refreshCompanies(); invalidate(['dashboard']);
                 }},
+                { type: 'divider' },
+                {
+                  key: 'batch-priority',
+                  label: t('批量设重要程度'),
+                  children: COMPANY_PRIORITY_OPTIONS.map((opt) => ({
+                    key: `prio-${opt.value}`,
+                    label: (
+                      <AntTag color={opt.value > 0 ? opt.color : undefined} style={{ margin: 0 }}>
+                        {t(opt.label)}
+                      </AntTag>
+                    ),
+                    onClick: async () => {
+                      try {
+                        await companyApi.batchPriority(selectedRowKeys, opt.value);
+                        message.success(t('已更新 {count} 家企业的重要程度', { count: selectedRowKeys.length }));
+                        setSelectedRowKeys([]);
+                        refreshCompanies();
+                      } catch {
+                        message.error(t('批量更新失败'));
+                      }
+                    },
+                  })),
+                },
               ] }} trigger={['click']}>
                 <Button icon={<MoreOutlined />} size="small">{t('批量操作')}</Button>
               </Dropdown>
@@ -870,6 +874,7 @@ export default function CompaniesPage() {
             if (s && s.order && s.field) {
               const fieldMap: Record<string, string> = {
                 name: 'name',
+                priority: 'priority',
                 country: 'country',
                 industry: 'industry',
                 created_at: 'created_at',
@@ -1038,7 +1043,41 @@ export default function CompaniesPage() {
               key: 'info', label: t('企业信息'),
               children: (
                 <Descriptions column={2} size="small" bordered style={{ borderRadius: 8, overflow: 'hidden' }}>
-                  <Descriptions.Item label={t('名称')} span={2}>{detailCompany.name}</Descriptions.Item>
+                  <Descriptions.Item label={t('名称')}>{detailCompany.name}</Descriptions.Item>
+                  <Descriptions.Item label={t('重要程度 / 业务契合度')}>
+                    {(() => {
+                      const p = detailCompany.priority ?? 0;
+                      return (
+                        <Select
+                          size="small"
+                          value={p}
+                          style={{ width: 150 }}
+                          options={COMPANY_PRIORITY_OPTIONS.map((opt) => ({
+                            value: opt.value,
+                            label: t(opt.label),
+                          }))}
+                          onChange={async (val) => {
+                            try {
+                              await companyApi.update(detailCompany.id, { priority: val });
+                              setDetailCompany({ ...detailCompany, priority: val });
+                              refreshCompanies();
+                              message.success(t('已更新重要程度'));
+                            } catch {
+                              message.error(t('更新失败'));
+                            }
+                          }}
+                          optionRender={(option) => {
+                            const o = COMPANY_PRIORITY_CONFIG[Number(option.value)] || COMPANY_PRIORITY_CONFIG[0];
+                            return (
+                              <AntTag color={Number(option.value) > 0 ? o.color : undefined} style={{ margin: 0 }}>
+                                {t(o.label)}
+                              </AntTag>
+                            );
+                          }}
+                        />
+                      );
+                    })()}
+                  </Descriptions.Item>
                   <Descriptions.Item label={t('国家')}>
                     {(() => {
                       const list = splitCountries(detailCompany.countries || detailCompany.country);
@@ -1140,8 +1179,18 @@ export default function CompaniesPage() {
                     employees={detailEmployees} onCopy={handleCopy}
                     emailCopyFormat={emailCopyFormat} companyName={detailCompany?.name}
                     deduceTemplateGroup={deduceTemplateGroup}
-                    onEditEmployee={openEditEmployee}
+                    onEditEmployee={setEditingEmp}
                     onWriteEmail={(emp) => detailCompany && openWriteEmail(detailCompany, emp)}
+                    onAddToQueue={(emp) => {
+                      if (!detailCompany) return;
+                      setQueueTarget({
+                        companyId: detailCompany.id,
+                        companyName: detailCompany.name,
+                        employeeId: emp.id,
+                        employeeName: emp.full_name,
+                        recipientEmail: pickBestEmail(emp),
+                      });
+                    }}
                     onRefresh={async () => {
                       const data = await employeeApi.list({ company_id: detailCompany!.id, page_size: 100 });
                       setDetailEmployees(data.items);
@@ -1164,44 +1213,28 @@ export default function CompaniesPage() {
         employeeName={followUpTarget?.employeeName}
       />
 
-      {/* Edit employee modal inside Company drawer (aligned with PeoplePage edit fields) */}
-      <Modal
-        title={<Space><EditOutlined style={{ color: '#4f46e5' }} /> {t('编辑员工')}</Space>}
-        open={editEmpModalOpen}
-        onOk={handleSaveEditEmployee}
-        onCancel={() => { setEditEmpModalOpen(false); setEditingEmp(null); editEmpForm.resetFields(); }}
-        confirmLoading={editEmpSaving}
-        okText={t('保存')}
-        width={520}
-        destroyOnClose
-      >
-        <Form form={editEmpForm} layout="vertical" size="middle">
-          <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item label={t('姓名')} name="full_name" rules={[{ required: true, message: t('请输入员工姓名') }]}>
-                <Input placeholder="Alex Demo" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item label={t('职位')} name="position">
-                <AutoComplete
-                  options={frequentPositions.map((v) => ({ value: v }))}
-                  placeholder="CTO"
-                  filterOption={(input, option) => (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
-                />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={12}>
-            <Col span={8}><Form.Item label={t('电话')} name="phone"><Input placeholder="+49 123 456789" /></Form.Item></Col>
-            <Col span={8}><Form.Item label="WhatsApp" name="whatsapp"><Input placeholder="+49 987 654321" /></Form.Item></Col>
-            <Col span={8}><Form.Item label={t('生日')} name="birthday"><DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" /></Form.Item></Col>
-          </Row>
-          <Form.Item label={t('个人邮箱')} name="personal_email"><Input placeholder="alex@example.com" /></Form.Item>
-          <Form.Item label="LinkedIn" name="linkedin"><Input placeholder="https://linkedin.com/in/xxx" /></Form.Item>
-          <Form.Item label={t('备注')} name="notes"><Input.TextArea rows={2} placeholder={t('个人备注...')} /></Form.Item>
-        </Form>
-      </Modal>
+      <OutreachQueueModal
+        open={!!queueTarget}
+        onClose={() => setQueueTarget(null)}
+        companyId={queueTarget?.companyId}
+        companyName={queueTarget?.companyName}
+        employeeId={queueTarget?.employeeId}
+        employeeName={queueTarget?.employeeName}
+        defaultRecipientEmail={queueTarget?.recipientEmail}
+      />
+
+      <EmployeeEditModal
+        employee={editingEmp}
+        onClose={() => setEditingEmp(null)}
+        frequentPositions={frequentPositions}
+        onSaved={async () => {
+          if (detailCompany) {
+            const data = await employeeApi.list({ company_id: detailCompany.id, page_size: 100 });
+            setDetailEmployees(data.items);
+          }
+          invalidate(['employees', 'companies', 'dashboard']);
+        }}
+      />
     </div>
   );
 }
@@ -1222,6 +1255,23 @@ function CompanyFormFields({ countries, industries, products, onManageProducts }
       <Row gutter={12}>
         <Col span={12}><Form.Item label={t('企业名称')} name="name" rules={[{ required: true }]}><Input placeholder="Durst Group AG" /></Form.Item></Col>
         <Col span={12}>
+          <Form.Item
+            label={t('重要程度 / 业务契合度')}
+            name="priority"
+            initialValue={0}
+            tooltip={t('标识客户企业与我方业务的契合度（S 核心 → A 高 → B 中 → C 低），列表支持按重要程度筛选与排序')}
+          >
+            <Select
+              options={COMPANY_PRIORITY_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: t(opt.label),
+              }))}
+            />
+          </Form.Item>
+        </Col>
+      </Row>
+      <Row gutter={12}>
+        <Col span={24}>
           {/* 多国家：不限制显示数量，标签自动换行，避免国家被折进「+N」看不见 */}
           <Form.Item
             label={t('国家')}
@@ -1306,12 +1356,13 @@ function CompanyFormFields({ countries, industries, products, onManageProducts }
 }
 
 /** Employee list with expandable dev letter history. */
-function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyName, onRefresh, deduceTemplateGroup, onEditEmployee, onWriteEmail }: {
+function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyName, onRefresh, deduceTemplateGroup, onEditEmployee, onWriteEmail, onAddToQueue }: {
   employees: Employee[]; onCopy: (t: string) => void; emailCopyFormat: string; companyName?: string;
   onRefresh?: () => void;
   deduceTemplateGroup: string;
   onEditEmployee?: (emp: Employee) => void;
   onWriteEmail?: (emp: Employee) => void;
+  onAddToQueue?: (emp: Employee) => void;
 }) {
   const { t } = useI18n();
   const [letterMap, setLetterMap] = useState<Record<number, DevLetter[]>>({});
@@ -1343,9 +1394,7 @@ function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyNa
     if (!r.company_id) { message.warning(t('无关联企业')); return; }
     try {
       const company = await companyApi.get(r.company_id);
-      const domain = company.domain || (() => {
-        try { return new URL(company.website!.startsWith('http') ? company.website! : `https://${company.website}`).hostname.replace('www.', ''); } catch { return ''; }
-      })();
+      const domain = extractCompanyDomain(company);
       if (!domain) { message.warning(t('企业无域名')); return; }
       message.loading({ content: t('推导中...'), key: 'deduce', duration: 0 });
       await emailApi.deduce({ employee_id: r.id, full_name: r.full_name, domain, template_group: deduceTemplateGroup });
@@ -1426,6 +1475,13 @@ function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyNa
                     <Tooltip title={t('复制邮箱')}>
                       <CopyOutlined style={{ color: '#94a3b8', fontSize: 11, cursor: 'pointer', flexShrink: 0 }}
                         onClick={(ev) => { ev.stopPropagation(); onCopy(r.personal_email!); }} />
+                    </Tooltip>
+                    <Tooltip title={t('复制收件人格式')}>
+                      <CopyOutlined style={{ color: '#6366f1', fontSize: 11, cursor: 'pointer', flexShrink: 0 }}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          onCopy(formatEmailCopy(emailCopyFormat, { company_name: companyName, full_name: r.full_name, position: r.position, email: r.personal_email! }));
+                        }} />
                     </Tooltip>
                     {hasAny && (
                       <Tooltip title={t('复制所有推导邮箱（收件人格式）')}>
@@ -1510,7 +1566,7 @@ function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyNa
         },
         {
           title: t('操作'), key: 'actions', align: 'center',
-          width: Math.max(colWidths.actions, 108), onHeaderCell: resizeCell('actions'),
+          width: Math.max(colWidths.actions, 132), onHeaderCell: resizeCell('actions'),
           render: (_: unknown, r: Employee) => (
             <Space size={0}>
               <Tooltip title={t('编辑员工')}>
@@ -1525,6 +1581,13 @@ function EmployeeListWithLetters({ employees, onCopy, emailCopyFormat, companyNa
                   size="small" type="text"
                   icon={<SendOutlined style={{ color: '#0ea5e9' }} />}
                   onClick={(ev) => { ev.stopPropagation(); onWriteEmail?.(r); }}
+                />
+              </Tooltip>
+              <Tooltip title={t('加入外联队列（错峰排期）')}>
+                <Button
+                  size="small" type="text"
+                  icon={<ScheduleOutlined style={{ color: '#f59e0b' }} />}
+                  onClick={(ev) => { ev.stopPropagation(); onAddToQueue?.(r); }}
                 />
               </Tooltip>
               <Tooltip title={expandedKeys.includes(r.id) ? t('收起') : t('查看该员工全部信息')}>
@@ -1561,7 +1624,6 @@ function EmployeeDetailPanel({ employee: e, letters, lettersLoading, onCopy, ema
   onDeduce: (employee: Employee) => void;
 }) {
   const { t, lang } = useI18n();
-  const STEP_COLORS_LOCAL = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#f59e0b', '#6b7280'];
   const emails = e.emails || [];
   const primary = emails.filter(em => em.source === 'manual' || em.verification_status === 'valid');
   const others = emails.filter(em => em.source !== 'manual' && em.verification_status !== 'valid');
@@ -1674,7 +1736,7 @@ function EmployeeDetailPanel({ employee: e, letters, lettersLoading, onCopy, ema
                 label: (
                   <Space size={6}>
                     {letter.step ? (
-                      <AntTag color={STEP_COLORS_LOCAL[letter.step - 1]} style={{ fontSize: 11, marginRight: 0 }}>
+                      <AntTag color={STEP_COLORS[letter.step - 1]} style={{ fontSize: 11, marginRight: 0 }}>
                         {t('第 {step} 封', { step: letter.step })}
                       </AntTag>
                     ) : (

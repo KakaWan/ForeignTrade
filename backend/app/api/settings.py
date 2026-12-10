@@ -47,6 +47,7 @@ class SettingsResponse(BaseModel):
     smtp_hourly_limit: int
     smtp_min_interval_seconds: int
     smtp_recipient_cooldown_hours: int
+    smtp_company_cooldown_days: int
     smtp_append_opt_out: bool
     smtp_opt_out_text: str
     email_copy_format: str
@@ -85,6 +86,7 @@ class SettingsUpdate(BaseModel):
     smtp_hourly_limit: Optional[int] = None
     smtp_min_interval_seconds: Optional[int] = None
     smtp_recipient_cooldown_hours: Optional[int] = None
+    smtp_company_cooldown_days: Optional[int] = None
     smtp_append_opt_out: Optional[bool] = None
     smtp_opt_out_text: Optional[str] = None
     email_copy_format: Optional[str] = None
@@ -142,6 +144,7 @@ def _build_settings_response() -> SettingsResponse:
         smtp_hourly_limit=settings.smtp_hourly_limit,
         smtp_min_interval_seconds=settings.smtp_min_interval_seconds,
         smtp_recipient_cooldown_hours=settings.smtp_recipient_cooldown_hours,
+        smtp_company_cooldown_days=settings.smtp_company_cooldown_days,
         smtp_append_opt_out=settings.smtp_append_opt_out,
         smtp_opt_out_text=settings.smtp_opt_out_text,
         email_copy_format=settings.email_copy_format,

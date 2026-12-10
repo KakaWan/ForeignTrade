@@ -63,6 +63,8 @@ export interface Company {
   extra_data?: Record<string, unknown>;
   is_favorite: boolean;
   is_blacklisted: boolean;
+  /** 企业重要程度 / 业务契合度：0=未评级, 1=C(低), 2=B(中), 3=A(高), 4=S(核心) */
+  priority: number;
   status: string;
   employee_count_actual: number;
   tags: string[];
@@ -83,9 +85,23 @@ export interface CompanyCreate {
   linkedin?: string;
   social_links?: SocialLink[];
   notes?: string;
+  priority?: number;
   tags?: string[];
   product_ids?: number[];
 }
+
+export const COMPANY_PRIORITY_CONFIG: Record<number, { label: string; short: string; color: string; desc: string }> = {
+  4: { label: 'S · 核心契合', short: 'S 核心', color: 'magenta', desc: '高度契合核心业务，优先重点开发' },
+  3: { label: 'A · 高契合', short: 'A 高', color: 'orange', desc: '业务匹配度高，重点跟进' },
+  2: { label: 'B · 中等契合', short: 'B 中', color: 'blue', desc: '有一定需求潜力，常规跟进' },
+  1: { label: 'C · 低契合', short: 'C 低', color: 'default', desc: '契合度偏低或暂观察' },
+  0: { label: '未评级', short: '未评级', color: 'default', desc: '尚未评估业务契合度' },
+};
+
+export const COMPANY_PRIORITY_OPTIONS = [4, 3, 2, 1, 0].map((val) => ({
+  value: val,
+  ...COMPANY_PRIORITY_CONFIG[val],
+}));
 
 /** 多值国家字段的统一分隔符（与后端 countries 列一致） */
 export const COUNTRY_SEP = ', ';
@@ -117,6 +133,8 @@ export interface Employee {
   birthday?: string;       // ISO date string (YYYY-MM-DD)
   is_favorite: boolean;
   is_blacklisted: boolean;
+  /** 企业重要程度 / 业务契合度：0=未评级, 1=C(低), 2=B(中), 3=A(高), 4=S(核心) */
+  priority: number;
   status: string;
   contact_status: string;  // new/contacting/follow_up/rejected/partner
   letter_step: number;     // 0-6
@@ -221,12 +239,15 @@ export interface EmailDeduceResult {
 }
 
 // ── Dev Letter ───────────────────────────────────────
+export type QueueStatus = 'draft' | 'planned' | 'queued' | 'paused' | 'sent';
+
 export interface DevLetter {
   id: number;
   employee_id?: number;
   company_id?: number;
   email_id?: number;
   employee_name?: string;
+  employee_position?: string;
   company_name?: string;
   subject?: string;
   recipient_email?: string;
@@ -243,9 +264,26 @@ export interface DevLetter {
   sent_at?: string;
   send_method: string;
   progress: string;
+  queue_status: QueueStatus;
+  scheduled_for?: string;
+  priority: number;
+  outreach_angle?: string;
+  company_cooldown_warning?: string;
+  company_replied_warning?: string;
   notes?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface CompanyPlanSummary {
+  company_id: number;
+  cooldown_days: number;
+  in_cooldown: boolean;
+  last_sent_at?: string;
+  last_employee_name?: string;
+  next_safe_date: string;
+  replied_colleagues: string[];
+  active_queue_count: number;
 }
 
 export interface EmailSendPayload {
@@ -528,6 +566,7 @@ export interface AppSettings {
   smtp_hourly_limit: number;
   smtp_min_interval_seconds: number;
   smtp_recipient_cooldown_hours: number;
+  smtp_company_cooldown_days: number;
   smtp_append_opt_out: boolean;
   smtp_opt_out_text: string;
   email_copy_format: string;
