@@ -13,6 +13,7 @@ export interface CompanyListParams {
   search?: string;
   is_favorite?: boolean;
   priority?: number;
+  company_size?: string;
   status?: string;
   sort_by?: string;
   sort_order?: string;
@@ -51,6 +52,15 @@ export const companyApi = {
 
   batchPriority: (ids: number[], priority: number) =>
     api.post<{ success: boolean; updated: number }>('/companies/batch/priority', { ids, priority }).then((r) => r.data),
+
+  batchUpdate: (payload: {
+    ids: number[];
+    company_size?: string | null;
+    countries?: string | null;
+    priority?: number;
+    is_favorite?: boolean;
+  }) =>
+    api.post<{ success: boolean; updated: number }>('/companies/batch/update', payload).then((r) => r.data),
 
   frequentValues: () =>
     api.get<{ countries: string[]; regions: string[]; industries: string[] }>('/companies/frequent-values').then((r) => r.data),

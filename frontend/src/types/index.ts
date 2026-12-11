@@ -55,6 +55,7 @@ export interface Company {
   whatsapp?: string;
   address?: string;
   employee_count?: number;
+  company_size?: string;
   revenue?: string;
   founded_year?: number;
   linkedin?: string;
@@ -79,6 +80,7 @@ export interface CompanyCreate {
   countries?: string;
   region?: string;
   industry?: string;
+  company_size?: string | null;
   open_email?: string;
   phone?: string;
   whatsapp?: string;
@@ -102,6 +104,18 @@ export const COMPANY_PRIORITY_OPTIONS = [4, 3, 2, 1, 0].map((val) => ({
   value: val,
   ...COMPANY_PRIORITY_CONFIG[val],
 }));
+
+/** 企业规模区间选项（单一事实来源） */
+export const COMPANY_SIZE_OPTIONS = [
+  '1-10人',
+  '11-50人',
+  '51-200人',
+  '201-500人',
+  '501-1000人',
+  '1001-5000人',
+  '5001-10000人',
+  '10000+人',
+] as const;
 
 /** 多值国家字段的统一分隔符（与后端 countries 列一致） */
 export const COUNTRY_SEP = ', ';

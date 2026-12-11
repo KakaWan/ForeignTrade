@@ -50,6 +50,7 @@ class CompanyCreate(BaseModel):
     whatsapp: Optional[str] = None
     address: Optional[str] = None
     employee_count: Optional[int] = None
+    company_size: Optional[str] = Field(None, max_length=50)
     revenue: Optional[str] = None
     founded_year: Optional[int] = None
     linkedin: Optional[str] = None
@@ -80,6 +81,7 @@ class CompanyUpdate(BaseModel):
     whatsapp: Optional[str] = None
     address: Optional[str] = None
     employee_count: Optional[int] = None
+    company_size: Optional[str] = Field(None, max_length=50)
     revenue: Optional[str] = None
     founded_year: Optional[int] = None
     linkedin: Optional[str] = None
@@ -115,6 +117,7 @@ class CompanyRead(BaseModel):
     whatsapp: Optional[str] = None
     address: Optional[str] = None
     employee_count: Optional[int] = None
+    company_size: Optional[str] = Field(None, max_length=50)
     revenue: Optional[str] = None
     founded_year: Optional[int] = None
     linkedin: Optional[str] = None
@@ -145,3 +148,12 @@ class CompanyList(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class CompanyBatchUpdate(BaseModel):
+    """Batch update selected companies; only fields explicitly provided are modified."""
+    ids: list[int] = Field(..., min_length=1)
+    company_size: Optional[str] = Field(None, max_length=50)
+    countries: Optional[str] = None
+    priority: Optional[int] = Field(None, ge=0, le=4)
+    is_favorite: Optional[bool] = None

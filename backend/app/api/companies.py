@@ -13,7 +13,9 @@ from app.models.company import Company
 from app.models.employee import Employee
 from app.models.email import Email
 from app.models.tag import EntityTag, Tag
-from app.schemas.company import CompanyCreate, CompanyUpdate, CompanyRead, CompanyList
+from app.schemas.company import (
+    CompanyCreate, CompanyUpdate, CompanyRead, CompanyList, CompanyBatchUpdate,
+)
 from app.schemas.product import ProductBrief
 from app.services.company_filters import (
     country_match,
@@ -95,6 +97,7 @@ async def list_companies(
     search: Optional[str] = None,
     is_favorite: Optional[bool] = None,
     priority: Optional[int] = Query(None, ge=0, le=4, description="按企业重要程度/业务契合度筛选 (0-4)"),
+    company_size: Optional[str] = Query(None, description="按企业规模筛选"),
     status: Optional[str] = None,
     sort_by: str = Query("created_at", pattern="^(name|country|industry|priority|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
@@ -113,6 +116,8 @@ async def list_companies(
         conditions.append(Company.is_favorite == is_favorite)
     if priority is not None:
         conditions.append(Company.priority == priority)
+    if company_size:
+        conditions.append(Company.company_size == company_size)
     if status:
         conditions.append(Company.status == status)
     if search and search.strip():
@@ -474,5 +479,38 @@ async def batch_priority_companies(
         raise HTTPException(status_code=400, detail="priority 必须是 0 到 4 之间的整数")
     result = await db.execute(
         update(Company).where(Company.id.in_(ids)).values(priority=priority)
+    )
+    return {"success": True, "updated": result.rowcount}
+
+
+@router.post("/batch/update", status_code=200)
+async def batch_update_companies(
+    body: CompanyBatchUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Batch update company_size, countries (with primary country sync), and/or priority."""
+    fields = body.model_dump(exclude_unset=True, exclude={"ids"})
+    if not fields:
+        raise HTTPException(status_code=400, detail="请至少选择一个要修改的字段")
+
+    values: dict = {}
+    if "company_size" in fields:
+        cleaned = (fields["company_size"] or "").strip()
+        values["company_size"] = cleaned or None
+    if "countries" in fields:
+        normalized = join_countries(split_countries(fields["countries"]))
+        country_list = split_countries(normalized)
+        values["countries"] = normalized or None
+        values["country"] = country_list[0] if country_list else None
+    if "priority" in fields and fields["priority"] is not None:
+        values["priority"] = fields["priority"]
+    if "is_favorite" in fields and fields["is_favorite"] is not None:
+        values["is_favorite"] = fields["is_favorite"]
+
+    if not values:
+        raise HTTPException(status_code=400, detail="没有有效的更新字段")
+
+    result = await db.execute(
+        update(Company).where(Company.id.in_(body.ids)).values(**values)
     )
     return {"success": True, "updated": result.rowcount}

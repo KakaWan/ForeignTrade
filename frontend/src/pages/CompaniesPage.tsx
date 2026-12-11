@@ -23,6 +23,7 @@ import QuickFollowUpModal from '../components/QuickFollowUpModal';
 import OutreachQueueModal from '../components/OutreachQueueModal';
 import EmailVerifyIcon from '../components/EmailVerifyIcon';
 import EmployeeEditModal from '../components/EmployeeEditModal';
+import CompanyBatchEditModal from '../components/CompanyBatchEditModal';
 import type { ColumnsType } from 'antd/es/table';
 import { companyApi } from '../api/companies';
 import { employeeApi } from '../api/employees';
@@ -37,7 +38,7 @@ import { useCachedData } from '../hooks/useCachedData';
 import ResizableTitle, { useResizableCols, useContainerWidth, FIT_SAFETY } from '../components/ResizableTitle';
 import { COUNTRIES, INDUSTRIES, STEP_COLORS, mergeOptions } from '../constants';
 import { ContactStatusTag, LetterStepTag } from '../components/ProgressTag';
-import { splitCountries, COMPANY_PRIORITY_CONFIG, COMPANY_PRIORITY_OPTIONS } from '../types';
+import { splitCountries, COMPANY_PRIORITY_CONFIG, COMPANY_PRIORITY_OPTIONS, COMPANY_SIZE_OPTIONS } from '../types';
 import type { Company, Employee, EmailBrief, PaginatedResult, DevLetter, Product } from '../types';
 import { formatDate, formatDateTime } from '../utils/date';
 import { DEFAULT_EMAIL_COPY_FORMAT, formatEmailCopy } from '../utils/emailCopy';
@@ -54,6 +55,7 @@ const COL_WIDTHS: Record<string, number> = {
   priority: 92,
   country: 110,
   industry: 130,
+  company_size: 108,
   products: 140,
   website: 180,
   open_email: 180,
@@ -69,6 +71,7 @@ const COL_MIN_WIDTHS: Record<string, number> = {
   priority: 64,
   country: 52,
   industry: 60,
+  company_size: 68,
   products: 64,
   website: 76,
   open_email: 96,
@@ -143,11 +146,12 @@ export default function CompaniesPage() {
   const deduceMode = (settings as any)?.email_deduce_mode || 'disabled';
 
   // ── Persisted filter state from store ──
-  const { searchText, industryFilter, productFilter, priorityFilter, showFavoritesOnly, currentPage, pageSize } = companiesPage;
+  const { searchText, industryFilter, productFilter, priorityFilter, companySizeFilter, showFavoritesOnly, currentPage, pageSize } = companiesPage;
   const setSearchText = (v: string) => setCompaniesPage({ searchText: v, currentPage: 1 });
   const setIndustryFilter = (v: string | undefined) => setCompaniesPage({ industryFilter: v, currentPage: 1 });
   const setProductFilter = (v: number[]) => setCompaniesPage({ productFilter: v, currentPage: 1 });
   const setPriorityFilter = (v: number | undefined) => setCompaniesPage({ priorityFilter: v, currentPage: 1 });
+  const setCompanySizeFilter = (v: string | undefined) => setCompaniesPage({ companySizeFilter: v, currentPage: 1 });
   const setShowFavoritesOnly = (v: boolean) => setCompaniesPage({ showFavoritesOnly: v, currentPage: 1 });
   const setCurrentPage = (v: number) => setCompaniesPage({ currentPage: v });
   const setPageSize = (v: number) => setCompaniesPage({ pageSize: v, currentPage: 1 });
@@ -168,7 +172,7 @@ export default function CompaniesPage() {
 
   // ── Cached companies data ──
   const productFilterKey = productFilter.join(',');
-  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${priorityFilter ?? ''}:${showFavoritesOnly}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
+  const cacheKey = `companies:${selectedCountry || ''}:${debouncedSearch}:${industryFilter}:${productFilterKey}:${priorityFilter ?? ''}:${companySizeFilter ?? ''}:${showFavoritesOnly}:${currentPage}:${pageSize}:${sortBy}:${sortOrder}`;
   const { data: companiesResult, loading, refresh: refreshCompanies } = useCachedData<PaginatedResult<Company>>(
     cacheKey,
     'companies',
@@ -179,11 +183,12 @@ export default function CompaniesPage() {
       industry: industryFilter,
       product_ids: productFilter.length ? productFilter : undefined,
       priority: priorityFilter,
+      company_size: companySizeFilter,
       is_favorite: showFavoritesOnly || undefined,
       sort_by: sortBy, sort_order: sortOrder,
     }),
     120_000,
-    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, priorityFilter, showFavoritesOnly, currentPage, pageSize, sortBy, sortOrder],
+    [selectedCountry, debouncedSearch, industryFilter, productFilterKey, priorityFilter, companySizeFilter, showFavoritesOnly, currentPage, pageSize, sortBy, sortOrder],
   );
   const companies = companiesResult ?? { items: [] as Company[], total: 0, page: 1, page_size: pageSize };
 
@@ -205,6 +210,8 @@ export default function CompaniesPage() {
   // Create modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createForm] = Form.useForm();
+  // Unified batch edit modal
+  const [batchEditOpen, setBatchEditOpen] = useState(false);
   const [queueTarget, setQueueTarget] = useState<{
     companyId?: number;
     companyName?: string;
@@ -365,6 +372,7 @@ export default function CompaniesPage() {
     countries: (values.countries || []).join(', '),
     product_ids: values.product_ids || [],
     priority: values.priority ?? 0,
+    company_size: values.company_size || null,
   });
 
   /** 创建成功后统一收尾（关闭弹窗、刷新列表） */
@@ -425,6 +433,7 @@ export default function CompaniesPage() {
       countries: splitCountries(company.countries || company.country),
       website: company.website,
       industry: company.industry,
+      company_size: company.company_size || undefined,
       open_email: company.open_email,
       phone: company.phone,
       whatsapp: company.whatsapp,
@@ -601,6 +610,17 @@ export default function CompaniesPage() {
       filters: industries.slice(0, 20).map(i => ({ text: i, value: i })),
       onFilter: (value, record) => record.industry === value,
       sorter: true,
+    },
+    {
+      title: t('企业规模'),
+      dataIndex: 'company_size',
+      key: 'company_size',
+      width: widths.company_size,
+      onHeaderCell: resizeCell('company_size'),
+      align: 'center',
+      render: (size?: string) => size
+        ? <AntTag style={{ marginInlineEnd: 0, fontSize: 11 }}>{size}</AntTag>
+        : <Text type="secondary">-</Text>,
     },
     {
       title: t('主营产品/业务'),
@@ -787,6 +807,14 @@ export default function CompaniesPage() {
               label: t(opt.label),
             }))}
           />
+          <Select
+            allowClear
+            placeholder={t('企业规模')}
+            value={companySizeFilter}
+            onChange={v => setCompanySizeFilter(v)}
+            style={{ width: 128 }}
+            options={COMPANY_SIZE_OPTIONS.map((s) => ({ value: s, label: s }))}
+          />
           <Button
             type={showFavoritesOnly ? 'primary' : 'default'}
             icon={showFavoritesOnly ? <StarFilled style={{ color: '#f59e0b' }} /> : <StarOutlined />}
@@ -802,43 +830,9 @@ export default function CompaniesPage() {
           {selectedRowKeys.length > 0 && (
             <>
               <Text type="secondary" style={{ fontSize: 12 }}>{t('已选 {count} 项', { count: selectedRowKeys.length })}</Text>
-              <Dropdown menu={{ items: [
-                { key: 'fav', icon: <StarOutlined />, label: t('批量收藏'), onClick: async () => {
-                  await companyApi.batchFavorite(selectedRowKeys, true);
-                  message.success(t('已收藏 {count} 家企业', { count: selectedRowKeys.length }));
-                  setSelectedRowKeys([]); refreshCompanies(); invalidate(['dashboard']);
-                }},
-                { key: 'unfav', icon: <StarFilled style={{ color: '#f59e0b' }} />, label: t('批量取消收藏'), onClick: async () => {
-                  await companyApi.batchFavorite(selectedRowKeys, false);
-                  message.success(t('已取消收藏 {count} 家企业', { count: selectedRowKeys.length }));
-                  setSelectedRowKeys([]); refreshCompanies(); invalidate(['dashboard']);
-                }},
-                { type: 'divider' },
-                {
-                  key: 'batch-priority',
-                  label: t('批量设重要程度'),
-                  children: COMPANY_PRIORITY_OPTIONS.map((opt) => ({
-                    key: `prio-${opt.value}`,
-                    label: (
-                      <AntTag color={opt.value > 0 ? opt.color : undefined} style={{ margin: 0 }}>
-                        {t(opt.label)}
-                      </AntTag>
-                    ),
-                    onClick: async () => {
-                      try {
-                        await companyApi.batchPriority(selectedRowKeys, opt.value);
-                        message.success(t('已更新 {count} 家企业的重要程度', { count: selectedRowKeys.length }));
-                        setSelectedRowKeys([]);
-                        refreshCompanies();
-                      } catch {
-                        message.error(t('批量更新失败'));
-                      }
-                    },
-                  })),
-                },
-              ] }} trigger={['click']}>
-                <Button icon={<MoreOutlined />} size="small">{t('批量操作')}</Button>
-              </Dropdown>
+              <Button type="primary" ghost icon={<EditOutlined />} size="small" onClick={() => setBatchEditOpen(true)}>
+                {t('批量编辑')}
+              </Button>
               <Button danger icon={<DeleteOutlined />} size="small" onClick={handleBatchDelete}>{t('批量删除')}</Button>
             </>
           )}
@@ -1090,6 +1084,26 @@ export default function CompaniesPage() {
                     })()}
                   </Descriptions.Item>
                   <Descriptions.Item label={t('行业')}>{detailCompany.industry || '-'}</Descriptions.Item>
+                  <Descriptions.Item label={t('企业规模')}>
+                    <Select
+                      size="small"
+                      allowClear
+                      placeholder={t('选择规模')}
+                      value={detailCompany.company_size || undefined}
+                      style={{ width: 140 }}
+                      options={COMPANY_SIZE_OPTIONS.map((s) => ({ value: s, label: s }))}
+                      onChange={async (val) => {
+                        try {
+                          await companyApi.update(detailCompany.id, { company_size: val ?? null });
+                          setDetailCompany({ ...detailCompany, company_size: val || undefined });
+                          refreshCompanies();
+                          message.success(t('已更新企业规模'));
+                        } catch {
+                          message.error(t('更新失败'));
+                        }
+                      }}
+                    />
+                  </Descriptions.Item>
                   <Descriptions.Item label={t('网站')}>
                     {detailCompany.website ? (
                       <a href={detailCompany.website.startsWith('http') ? detailCompany.website : `https://${detailCompany.website}`} target="_blank" rel="noreferrer">{detailCompany.website}</a>
@@ -1235,6 +1249,18 @@ export default function CompaniesPage() {
           invalidate(['employees', 'companies', 'dashboard']);
         }}
       />
+
+      <CompanyBatchEditModal
+        open={batchEditOpen}
+        selectedIds={selectedRowKeys}
+        countries={countries}
+        onClose={() => setBatchEditOpen(false)}
+        onSuccess={() => {
+          setSelectedRowKeys([]);
+          refreshCompanies();
+          invalidate(['employees', 'dashboard']);
+        }}
+      />
     </div>
   );
 }
@@ -1290,8 +1316,17 @@ function CompanyFormFields({ countries, industries, products, onManageProducts }
         </Col>
       </Row>
       <Row gutter={12}>
-        <Col span={12}><Form.Item label={t('网站')} name="website"><Input placeholder="durst-group.com" /></Form.Item></Col>
-        <Col span={12}><Form.Item label={t('行业')} name="industry"><AutoComplete options={industries.map(i => ({ value: i }))} placeholder={t('搜索或输入...')} filterOption={filterOption} /></Form.Item></Col>
+        <Col span={8}><Form.Item label={t('网站')} name="website"><Input placeholder="durst-group.com" /></Form.Item></Col>
+        <Col span={8}><Form.Item label={t('行业')} name="industry"><AutoComplete options={industries.map(i => ({ value: i }))} placeholder={t('搜索或输入...')} filterOption={filterOption} /></Form.Item></Col>
+        <Col span={8}>
+          <Form.Item label={t('企业规模')} name="company_size">
+            <Select
+              allowClear
+              placeholder={t('选择企业规模')}
+              options={COMPANY_SIZE_OPTIONS.map((s) => ({ value: s, label: s }))}
+            />
+          </Form.Item>
+        </Col>
       </Row>
       <Form.Item
         label={<Space size={8}>{t('主营产品/业务')}

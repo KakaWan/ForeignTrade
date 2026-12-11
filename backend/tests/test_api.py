@@ -47,6 +47,29 @@ class TestCompanyAPI:
         resp = await client.get("/api/companies/99999")
         assert resp.status_code == 404
 
+    @pytest.mark.asyncio
+    async def test_batch_update_size_and_countries(self, client):
+        c1 = (await client.post("/api/companies/?check_dup=false", json={"name": "Batch Co 1", "priority": 3})).json()
+        c2 = (await client.post("/api/companies/?check_dup=false", json={"name": "Batch Co 2", "priority": 1})).json()
+
+        resp = await client.post("/api/companies/batch/update", json={
+            "ids": [c1["id"], c2["id"]],
+            "company_size": "51-200人",
+            "countries": "德国, 法国",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["updated"] == 2
+
+        g1 = (await client.get(f"/api/companies/{c1['id']}")).json()
+        g2 = (await client.get(f"/api/companies/{c2['id']}")).json()
+        assert g1["company_size"] == "51-200人"
+        assert g1["country"] == "德国"
+        assert g1["countries"] == "德国, 法国"
+        assert g1["priority"] == 3  # untouched field preserved
+        assert g2["company_size"] == "51-200人"
+        assert g2["country"] == "德国"
+        assert g2["priority"] == 1
+
 
 class TestEmployeeAPI:
     @pytest.mark.asyncio

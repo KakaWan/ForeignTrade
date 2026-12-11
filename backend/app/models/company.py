@@ -29,6 +29,8 @@ class Company(Base):
     whatsapp: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     employee_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # 企业规模区间：1-10人 / 11-50人 / 51-200人 / 201-500人 / 501-1000人 / 1001-5000人 / 5001-10000人 / 10000+人
+    company_size: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
     revenue: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     founded_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     linkedin: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
