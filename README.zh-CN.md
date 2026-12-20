@@ -251,7 +251,7 @@ build.bat
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)
+[MITNC-1.0](LICENSE)
 
 ---
 
