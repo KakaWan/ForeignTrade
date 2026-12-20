@@ -251,7 +251,7 @@ Issues and pull requests are welcome. Please run the backend tests and frontend 
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[MITNC-1.0](LICENSE)
 
 ---
 
